@@ -1,66 +1,59 @@
-# Once upon a vector
-So I've been indexing all of wikipedia as means to learn more about how to make search a better product overall.
+# Once upon a Vector
 
-During this research, I've discovered:
+I've been indexing all of Wikipedia as a means to learn more about how to improve search and make it a better product overall. During this research, I've discovered a few key things:
 
-1. Most vector stores, although ahead of the keyword matching race, are not that good at combining fields
-2. You quickly get the same challenges as you would keyword search, but you're dealing with vectors instead of keyword matching.
-3. OpenSearch and Solr are both "weak" for this - but great for an initial search step to combine queries and return a single result through other tools in the backend.
+- Most vector stores, while ahead in the keyword matching race, struggle with combining fields effectively.
+- Many of the same challenges faced in keyword search exist when dealing with vectors; it's just that you're matching embeddings instead of words.
+- OpenSearch and Solr both fall short in combining fields directly. However, they are excellent for an initial search step that can feed into more advanced query fusion tools in the backend.
 
-# The problem with combining fields
-## The problem
-### Additive or product scoring can be noisy
-Each field is, by definition, it's own entity.  When searching a document store, it eventually needs to join into a single score.  Using a greedy or nieve approach can help for the first few results, but given a large corpus it can quickly lead to noisy results.
+### The Problem with Combining Fields
 
-# Assumptions
-There are many assumptions people can make about a search engine.  Here are some:
+**The Problem:**
+Combining scores, whether through additive or product methods, can often lead to noisy results. Each field is, by nature, its own entity. When searching across fields, the scores ultimately need to merge into a single ranking. Using a simplistic or greedy approach can help initially, but with a large corpus, it tends to generate noisy or less relevant results.
 
-* __Users are inheritly lazy.__  
-  * __Don't expect direct input__. A user will only want to type or speak a simple phrase to find the document they want
-  * __"Advanced search" interfaces are essentially a waste of time.__  Power users are rare and hard to come by.  And although they are among your favorite customers, if they are a power user they will likely want to implement your solution by oneself.  In other words, don't cater to the "advanced search" - no one will use it.
-* __Expect that most queries are 1-4 words long.__  Although semantic searches drastically help with longer context queries, you won't get that out of a user.  So, search query terms are small.  No user will enter in his/her information to the level you would like without asking for frustration from the user.  
-* __Users will login__.  Thanks to the popularity of MFA authentication, a user feels more secure through a login process.  This allows for user history, preferences, and click-actions to be recorded - giving a wealth of data that will help find what the user is looking for.
-* __Users don't like you using your data__.  Perhaps it's the realization that most people like similar taste, allowing for recommendations to get easier to calculate with a few starting datapoints, but from a moral standpoint it is important that the user can find out what metadata was used in a search.  Also, it's probably the law.  And if it's not the law, it might be soon.
+**Assumptions:**
+- Users are inherently lazy. They prefer typing or speaking simple phrases to find what they need.
+- "Advanced search" features are often underutilized. While power users might value them, they usually prefer to customize or implement their own solutions.
+- Most queries are short, typically 1-4 words. Although semantic searches excel with long, context-rich queries, users rarely enter long descriptions without frustration.
+- Users expect to log in. With the rise of MFA, users feel more secure logging in, which also provides a trove of data for search personalization.
+- Users dislike their data being exploited. Transparency is key, and users should be able to see and understand what metadata was used in a search.
 
-# What approaches can be done?
-Below we explore some approaches to search that we can do.  With the knowledge and assumptions above, we can heavily improve search to evolve to a modern level and go beyond the simple chunk-and-dump methods pushed by 3rd party out-of-the-box solutions.
+### Improving Search
 
-# The lay of the land
+With the above assumptions in mind, there are multiple approaches we can take to elevate search beyond the chunk-and-dump methods provided by many out-of-the-box solutions.
 
-With solr as a search engine, we have a lot of tools that can help us achieve the above.  This search-api intends to achieve the above and be implemented in a multi-phase approach:
+### The Plan
 
-## Phases of development
-### Phase 1: get-er-done.  
+Using Solr as a foundation, we can leverage various tools and techniques to achieve a more nuanced search experience. The search API will evolve through a multi-phase development approach:
 
-Goal: support indexing for 3 types of vectors and make a basic search api that can handle search strategies for all these index types.  Allow for the same fields to have BM25 rankings via keyword searches as well.
+**Phase 1: Get it Done**
+- **Goal:** Support indexing for three types of vectors and create a basic search API that handles different indexing strategies. Ensure that keyword fields can also have BM25 rankings.
+- This phase enables a gradual transition from traditional keyword-based indices to vector-based formats.
 
-This will allow for indices that are traditionally keyword indices to transition into a more vector-based format.  
+**Phase 2: Normalization**
+- BM25 scores vary widely, whereas cosine similarity generally falls between -1 and 1 (often 0 to 1). Adding these through boosting queries (bq) helps, but is far from ideal.
+- Instead, normalize and weight these scores onto a common scale, ensuring fairer comparison and combination.
 
-### Phase 2: normalization
-BM25 has a wide range of scoring.  Cosine similarity is -1 to 1 but often 0 to 1.  Adding these through bq queries, although helpful, is not the best way to approach search.
+**Phase 3: N-Gram Attack**
+- The next step is to index multiple n-grams for a single vector field. This could involve indexing unigrams, bigrams, and up to 4-5 grams, using NLP to determine which n-grams are most meaningful for embedding calculation.
 
-Instead, each of these scales need to be normalized and weighted.
+**Phase 4: Memorization**
+- Integrate user behavior analytics and metadata to better calculate vectors tailored to the user’s query, leading to a more personalized search experience.
 
-### Phase 3: n-gram attack
+**Phase 5: ???**
+- The roadmap ends here for now—but there will be more to come.
 
-The next step is to index multiple fields on a single vector field.  This involves 1-gram, 2-gram, and up to around 4-5 grams.  NLP would be used to identify which n-grams should be used to calculate the embedding.
+### Indexing Vectors in Solr or OpenSearch
 
-### Phase 4: memorization
+This strategy supports three types of vector storage for a single document:
 
-Integrate user analytics and user metadata to help better calculate vectors for the user query.
+1. **Inline Vectors**: Embeddings stored directly in the document—typical for smaller fields like titles.
+2. **Embedded Documents**: Larger fields are split into chunks that become child documents, each with its own embedding.
+3. **Externalized Embeddings**: For multi-valued fields with a 1-to-many relationship—like user comments—embeddings are stored in a separate collection, allowing for flexible updates and joins.
 
-### Phase 5: ?? 
+Combining multiple search strategies sensibly is critical. Solr's out-of-the-box ranking system often requires custom ranking mechanisms or post-processing through microservices to produce a cohesive and relevant final answer.
 
-We're just planning up to phase 4 for now.
 
-## Three ways to index vectors in OpenSearch or Solr.
-
-This will allow for three types of vector storage for a single document:
-1. Inline vectors - the embedding is stored in the same document.  This is typical of a title field.
-2. Embedded documents - when a document has a large field, it would need to be separated into chunks and added as a child document field in the same corpus.
-3. Externalized embeddings - for multi-valued fields that bring on a 1-to-many relationship with the document but not necessarily updated in the same manner (such as user names or user comments), being able to join with these documents is key.
-
-* Be able to combine multiple search strategies in a sensible way.  Solr's OOTB ranking system will either need custom ranking systems or have calcuations done using multiple microservices to get a single answer.
 
 # General Discussion
 
