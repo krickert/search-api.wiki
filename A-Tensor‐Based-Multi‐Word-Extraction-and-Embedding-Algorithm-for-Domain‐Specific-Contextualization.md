@@ -1,8 +1,16 @@
 ## Abstract
 
-This paper proposes a novel algorithm combining Named Entity Recognition (NER), TF-IDF/BM25 ranking, and GloVe embeddings to identify domain-specific multi-word terms. The extracted terms are represented as tensors to contextualize the full essence of input documents, thereby enhancing downstream information retrieval or natural language understanding tasks. We compare our approach to other existing methods and demonstrate how it efficiently captures domain-relevant phrases while reducing semantic noise.
+This paper proposes an algorithm combining Named Entity Recognition (NER), TF-IDF/BM25 ranking, and GloVe embeddings to identify domain-specific multi-word terms. The extracted terms are represented as tensors to contextualize the full essence of input documents, thereby enhancing downstream information retrieval or natural language understanding tasks. We compare our approach to other existing methods and demonstrate how it efficiently captures domain-relevant phrases while reducing semantic noise.
+
+The results are two-fold: we discover a new set of n-grams and create embeddings of said n-grams to better help retreival systems prone to a lack of context or keywords for a corpus query.
 
 ## 1. Introduction
+
+Large domain-specific corpuses are prone to both noise and data voids when using a model to retrieve and discover new data.  Often times, they uses the same data sets and methods of measurement which can be prone to a false positive to be measured as effective.  Often, query and retrieval methods that showed positive results when applied to a large domain-specific corpus are met with failure.
+
+Another issue is a lack of data from a query.  Often viewed as the "google curse," search engines with domain-specific corpuses often give an end-user the impression that searching for data is a "solved" problem and expect similar results one would get when looking up easy-to-find wikipedia facts.  However, LLMs are prone to data voids which can lead to downstream hallucinations (cite source here).  
+
+Solving this as a whole can be assisted if during index time the indexing pipeline can combine classic NLP and semantic indexing methods together to discover new n-grams within a text and title.  
 
 Multi-word entity extraction and representation are crucial for accurate contextual modeling in domains like law, healthcare, and finance, where precise terminology is essential. Traditional methods for multi-word term extraction often result in incomplete or irrelevant phrases that fail to capture the true essence of the subject. This paper presents an algorithm that combines statistical scoring (TF-IDF, BM25), NER, and GloVe embeddings weighted by TF-IDF/BM25 scores to create document-level tensors capable of effectively representing domain-specific contexts. We evaluate the performance of this approach against baselines involving traditional extraction and embedding techniques.
 
