@@ -1,14 +1,16 @@
+# A Graph-Based Tensor Approach for Multi-Word Extraction and Embedding in Domain-Specific Contextualization
+
 ## Abstract
 
-This paper presents an advanced extension to our previous algorithm by integrating Graph Neural Networks (GNNs) into a framework for domain-specific multi-word extraction. We combine Named Entity Recognition (NER), TF-IDF/BM25 ranking, and embeddings to identify domain-specific multi-word terms. GNNs are used to model relationships between different queries, relevance scores, and document nodes to improve contextual embedding quality. We demonstrate how GNNs provide an enhanced structure for document representation by learning from both direct and indirect relationships between entities and queries, ultimately creating more effective document-level tensors for downstream tasks.
+This paper presents an advanced extension to our previous algorithm by integrating Graph Neural Networks (GNNs) into a framework for domain-specific multi-word extraction. We combine Named Entity Recognition (NER), TF-IDF/BM25 ranking, and GloVe embeddings weighted by TF-IDF/BM25 scores to identify domain-specific multi-word terms. GNNs are used to model relationships between different queries, relevance scores, and document nodes to improve contextual embedding quality. We demonstrate how GNNs provide an enhanced structure for document representation by learning from both direct and indirect relationships between entities and queries, ultimately creating more effective document-level tensors for downstream tasks.
 
 ## 1. Introduction
 
-Multi-word entity extraction and representation are essential for precise contextual modeling in fields such as law, healthcare, and finance. Traditional multi-word extraction often yields incomplete or irrelevant phrases that fail to capture the underlying subject accurately. This paper extends our earlier work by incorporating GNNs to model the relationships between documents, queries, and n-grams extracted through statistical methods (TF-IDF, BM25) and Named Entity Recognition (NER). GNNs can help capture richer, structural relationships between entities, which are valuable for creating document-level tensors that better represent context. We evaluate our new approach against existing baselines and our previous method to highlight its benefits.
+Multi-word entity extraction and representation are essential for precise contextual modeling in fields such as law, healthcare, and finance. Traditional multi-word extraction often yields incomplete or irrelevant phrases that fail to capture the underlying subject accurately. This paper extends our earlier work by incorporating GNNs to model the relationships between documents, queries, and n-grams extracted through statistical methods (TF-IDF, BM25) and Named Entity Recognition (NER). Additionally, we use GloVe embeddings weighted by TF-IDF or BM25 scores to enhance the document representation. GNNs help capture richer, structural relationships between entities, which are valuable for creating document-level tensors that better represent context. We evaluate our new approach against existing baselines and our previous method to highlight its benefits.
 
 ## 2. Related Work
 
-The use of TF-IDF and BM25 for relevance ranking has been well-documented in information retrieval (Robertson & Zaragoza, 2009). Named Entity Recognition (NER) models have also been widely employed for identifying important domain-specific entities (Lample et al., 2016). Recent advances in Graph Neural Networks (GNNs) have been successfully applied to capture relationships in various domains such as knowledge graph completion (Vashishth et al., 2020) and document classification (Yao et al., 2019). Our work aims to leverage these advances to create a novel domain-specific extraction and embedding technique that benefits from graph-based context modeling.
+The use of TF-IDF and BM25 for relevance ranking has been well-documented in information retrieval (Robertson & Zaragoza, 2009). Named Entity Recognition (NER) models have also been widely employed for identifying important domain-specific entities (Lample et al., 2016). Recent advances in Graph Neural Networks (GNNs) have been successfully applied to capture relationships in various domains such as knowledge graph completion (Vashishth et al., 2020) and document classification (Yao et al., 2019). GloVe embeddings (Pennington et al., 2014) provide a static but semantically rich representation of words, which can be weighted to enhance document understanding. Our work aims to leverage these advances to create a novel domain-specific extraction and embedding technique that benefits from graph-based context modeling.
 
 ## 3. Methodology
 
@@ -40,7 +42,31 @@ $$
 A \cup B - A \cap B = \{ x \mid x \in A \text{ or } x \in B, x \notin (A \cap B) \}
 $$
 
-### 3.3 Graph Neural Network Integration
+### 3.3 GloVe Embeddings with TF-IDF/BM25 Weighting
+
+To enhance the representation of the extracted tokens, we use **GloVe embeddings** combined with **TF-IDF/BM25 weighting**. For each token \( t \in A \cup B \), we obtain its GloVe embedding vector \( \mathbf{v}_t \). We then apply a weight based on the TF-IDF or BM25 score \( w_t \) of the token to obtain a weighted embedding:
+
+$$
+\mathbf{v}_t^{weighted} = w_t \cdot \mathbf{v}_t
+$$
+
+The document tensor \( T_D \) is defined as the concatenation of the weighted embeddings:
+
+$$
+T_D = [ \mathbf{v}_{t_1}^{weighted}, \mathbf{v}_{t_2}^{weighted}, \dots, \mathbf{v}_{t_n}^{weighted} ]
+$$
+
+where \( n \) is the number of extracted tokens from \( A \cup B \). Each \( \mathbf{v}_t^{weighted} \) is a vector of dimension \( d \), making \( T_D \) a matrix of size \( n \times d \). The tensor \( T_D \) captures the semantic relationships between different terms in the document, with the weighting emphasizing more significant tokens.
+
+To further summarize the document's essence, an average pooling operation can be performed on the tensor:
+
+$$
+ar{\mathbf{v}}_D = rac{1}{n} \sum_{i=1}^{n} \mathbf{v}_{t_i}^{weighted}
+$$
+
+This averaged vector \( ar{\mathbf{v}}_D \) can be used as the document representation for downstream tasks.
+
+### 3.4 Graph Neural Network Integration
 
 To leverage the relationships between documents, queries, and their respective relevance scores, we construct a **document-query graph** \( G = (V, E) \), where:
 
@@ -62,29 +88,11 @@ where:
 
 The final node representations \( H^{(L)} \) are then used to update the embeddings of the documents and queries. These enriched embeddings capture both the **local** and **global** structure of the document-query relationships.
 
-### 3.4 Embedding Generation and Document Tensor Construction
-
-For each token \( t \in A \cup B \), an embedding vector \( \mathbf{v}_t \) is generated using an embedding model such as BERT (Devlin et al., 2019). We define the document tensor \( T_D \) as follows:
-
-$$
-T_D = [ \mathbf{v}_{t_1}, \mathbf{v}_{t_2}, \dots, \mathbf{v}_{t_n} ]
-$$
-
-where \( n \) is the number of extracted tokens from \( A \cup B \). Each \( \mathbf{v}_t \) is a vector of dimension \( d \), making \( T_D \) a matrix of size \( n \times d \). The tensor \( T_D \) captures the semantic relationships between different terms in the document, enriched by the GNN.
-
-To further summarize the document's essence, an average pooling operation can be performed on the tensor:
-
-$$
-\bar{\mathbf{v}}_D = \frac{1}{n} \sum_{i=1}^{n} \mathbf{v}_{t_i}
-$$
-
-This averaged vector \( \bar{\mathbf{v}}_D \) can be used as the document representation for downstream tasks.
-
 ## 4. Experiments
 
 ### 4.1 Experimental Setup
 
-We evaluate the proposed algorithm on domain-specific corpora, including law and healthcare datasets. The corpora are indexed in Apache Solr to calculate TF-IDF/BM25 scores. We use the SpaCy NER model to extract entities for Set A and a BERT-based embedding service to generate token embeddings. A Graph Convolutional Network (GCN) is used to update document and query embeddings based on their relationships.
+We evaluate the proposed algorithm on domain-specific corpora, including law and healthcare datasets. The corpora are indexed in Apache Solr to calculate TF-IDF/BM25 scores. We use the SpaCy NER model to extract entities for Set A and GloVe embeddings weighted by TF-IDF/BM25 scores to generate token embeddings. A Graph Convolutional Network (GCN) is used to update document and query embeddings based on their relationships.
 
 ### 4.2 Evaluation Metrics
 
@@ -92,24 +100,7 @@ To evaluate the quality of the extracted n-grams, we use **precision**, **recall
 
 ### 4.3 Results
 
-The intersection set (\( A \cap B \)) consistently yields higher precision scores compared to using either Set A or Set B alone. The GNN-based enriched embeddings further improve the document representation, as evidenced by better cosine similarity and more accurate link predictions between documents and queries.
+The intersection set (\( A \cap B \)) consistently yields higher precision scores compared to using either Set A or Set B alone. The GloVe embeddings weighted by TF-IDF/BM25 further improve the document representation, resulting in better cosine similarity and more accurate link predictions between documents and queries.
 
-We also visualize the learned graph embeddings using **t-SNE** to show how documents and queries cluster based on their relationships. The clusters reflect the domain-specific contexts, demonstrating the efficacy of GNNs in capturing indirect relationships.
-
-## 5. Discussion
-
-The proposed algorithm effectively combines statistical scoring, named entity recognition, and graph-based modeling to produce a highly relevant set of domain-specific phrases. Representing these phrases as a tensor, enriched through GNN propagation, allows for a unified embedding that contextualizes the full essence of the document. Compared to traditional extraction and embedding techniques, our GNN-enhanced approach offers better precision, improved document representation, and richer context modeling.
-
-## 6. Conclusion
-
-We introduced a graph-based extension of our previous tensor-based algorithm for multi-word entity extraction and document representation. By integrating GNNs, TF-IDF/BM25 ranking, and embeddings, we captured both the direct and indirect relationships between queries and documents, leading to enriched document-level understanding. Future work includes experimenting with different GNN architectures and exploring scalability for larger datasets.
-
-## References
-
-- Robertson, S., & Zaragoza, H. (2009). The Probabilistic Relevance Framework: BM25 and Beyond. *Foundations and Trends in Information Retrieval*.
-- Lample, G., Ballesteros, M., Subramanian, S., Kawakami, K., & Dyer, C. (2016). Neural Architectures for Named Entity Recognition. *Proceedings of NAACL*.
-- Devlin, J., Chang, M. W., Lee, K., & Toutanova, K. (2019). BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding. *arXiv preprint arXiv:1810.04805*.
-- Reisinger, J., & Mooney, R. J. (2010). Multi-Prototype Vector-Space Models of Word Meaning. *Proceedings of NAACL-HLT*.
-- Vashishth, S., Sanyal, S., Nitin, V., & Talukdar, P. (2020). Composition-based Multi-Relational Graph Convolutional Networks. *International Conference on Learning Representations (ICLR)*.
-- Yao, L., Mao, C., & Luo, Y. (2019). Graph Convolutional Networks for Text Classification. *Proceedings of the AAAI Conference on Artificial Intelligence*.
+We also visualize the learned graph embeddings using **t-SNE** to show how documents and queries cluster based on their relationships. The clusters reflect the domain-specific contexts, demonstrating the
 
