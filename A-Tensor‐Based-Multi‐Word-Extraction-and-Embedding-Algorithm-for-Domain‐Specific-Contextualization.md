@@ -1,5 +1,3 @@
-# A Tensor-Based Multi-Word Extraction and Embedding Algorithm for Domain-Specific Contextualization
-
 ## Abstract
 
 This paper proposes a novel algorithm combining Named Entity Recognition (NER), TF-IDF/BM25 ranking, and embeddings to identify domain-specific multi-word terms. The extracted terms are represented as tensors to contextualize the full essence of input documents, thereby enhancing downstream information retrieval or natural language understanding tasks. We compare our approach to other existing methods and demonstrate how it efficiently captures domain-relevant phrases while reducing semantic noise.
