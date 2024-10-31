@@ -31,34 +31,35 @@ In practice, \( A \) tends to contain well-established named entities, while \( 
 
 To obtain a refined list of highly relevant tokens, we compute the **intersection** (\( A \cap B \)) to form a set of core domain-relevant tokens:
 
-\[
-A \cap B = \{ x \mid x \in A \text{ and } x \in B \}
-\]
+```math
+A \cap B = \{ x \mid x \in A 	ext{ and } x \in B \}
+```
 
 - **Intersection Set** (\( A \cap B \)): Represents n-grams that are highly relevant based on both statistical scores and NER.
 - **Union Set Minus Intersection** (\( A \cup B - A \cap B \)): Contains additional tokens that might be contextually important but are not as central as the intersection set.
 
-\[
-A \cup B - A \cap B = \{ x \mid x \in A \text{ or } x \in B, x \notin (A \cap B) \}
-\]
+```math
+A \cup B - A \cap B = \{ x \mid x \in A 	ext{ or } x \in B, x 
+otin (A \cap B) \}
+```
 
 ### 3.3 Embedding Generation and Document Tensor Construction
 
 For each token \( t \in A \cup B \), an embedding vector \( \mathbf{v}_t \) is generated using an embedding model such as BERT (Devlin et al., 2019). We define the document tensor \( T_D \) as follows:
 
-\[
+```math
 T_D = [ \mathbf{v}_{t_1}, \mathbf{v}_{t_2}, \dots, \mathbf{v}_{t_n} ]
-\]
+```
 
-where \( n \) is the number of extracted tokens from \( A \cup B \). Each \( \mathbf{v}_t \) is a vector of dimension \( d \), making \( T_D \) a matrix of size \( n \times d \). The tensor \( T_D \) captures the semantic relationships between different terms in the document.
+where \( n \) is the number of extracted tokens from \( A \cup B \). Each \( \mathbf{v}_t \) is a vector of dimension \( d \), making \( T_D \) a matrix of size \( n 	imes d \). The tensor \( T_D \) captures the semantic relationships between different terms in the document.
 
 To further summarize the document's essence, an average pooling operation can be performed on the tensor:
 
-\[
-\bar{\mathbf{v}}_D = \frac{1}{n} \sum_{i=1}^{n} \mathbf{v}_{t_i}
-\]
+```math
+ar{\mathbf{v}}_D = rac{1}{n} \sum_{i=1}^{n} \mathbf{v}_{t_i}
+```
 
-This averaged vector \( \bar{\mathbf{v}}_D \) can be used as the document representation for downstream tasks.
+This averaged vector \( ar{\mathbf{v}}_D \) can be used as the document representation for downstream tasks.
 
 ## 4. Experiments
 
