@@ -1,4 +1,7 @@
+# A Tensor-Based Multi-Word Extraction and Embedding Algorithm for Domain-Specific Contextualization
+
 ## Abstract
+
 This paper proposes a novel algorithm combining Named Entity Recognition (NER), TF-IDF/BM25 ranking, and embeddings to identify domain-specific multi-word terms. The extracted terms are represented as tensors to contextualize the full essence of input documents, thereby enhancing downstream information retrieval or natural language understanding tasks. We compare our approach to other existing methods and demonstrate how it efficiently captures domain-relevant phrases while reducing semantic noise.
 
 ## 1. Introduction
@@ -14,16 +17,30 @@ The use of TF-IDF and BM25 for relevance ranking has been well-documented in inf
 ### 3.1 Extracting Candidate Tokens
 
 We define two sets of candidate tokens, Set A and Set B, from an input document \( D \):
-- **Set A** (\( A \)): Tokens identified using a Named Entity Recognition (NER) library.
-- **Set B** (\( B \)): Tokens extracted based on statistical scores derived from domain-specific corpora. We use TF-IDF, BM25, or Pointwise Mutual Information (PMI) to assign a relevance score to the n-grams in \( D \). Only n-grams with a score exceeding a predefined threshold \( 	au \) are included in Set B.
+
+- **Set A** (\( A \)): Tokens identified using a Named Entity Recognition (NER) library. These tokens are trained specifically for the domain using:
+  1. A list of popular abbreviations and domain-specific acronyms.
+  2. User queries with a high degree of click-through rates.
+  3. Terms extracted from the index section of domain-specific manuals, when applicable.
+
+- **Set B** (\( B \)): Tokens extracted based on statistical scores derived from domain-specific corpora. We use TF-IDF, BM25, or Pointwise Mutual Information (PMI) to assign a relevance score to the n-grams in \( D \). Only n-grams with a score exceeding a predefined threshold \( 	au \) are included in Set B. Full documents are used for scoring, with longer documents split by chapters rather than individual pages to maintain contextual integrity.
 
 In practice, \( A \) tends to contain well-established named entities, while \( B \) includes phrases that are highly relevant to the domain but may not be recognized by typical NER.
 
 ### 3.2 Filtering Relevant Tokens
 
 To obtain a refined list of highly relevant tokens, we compute the **intersection** (\( A \cap B \)) to form a set of core domain-relevant tokens:
+
+\[
+A \cap B = \{ x \mid x \in A \text{ and } x \in B \}
+\]
+
 - **Intersection Set** (\( A \cap B \)): Represents n-grams that are highly relevant based on both statistical scores and NER.
 - **Union Set Minus Intersection** (\( A \cup B - A \cap B \)): Contains additional tokens that might be contextually important but are not as central as the intersection set.
+
+\[
+A \cup B - A \cap B = \{ x \mid x \in A \text{ or } x \in B, x \notin (A \cap B) \}
+\]
 
 ### 3.3 Embedding Generation and Document Tensor Construction
 
@@ -66,6 +83,7 @@ The proposed algorithm effectively balances statistical scoring and named entity
 We introduced a tensor-based algorithm for multi-word entity extraction and document representation that combines NER, TF-IDF/BM25 ranking, and embeddings. The use of an intersection-based filtering strategy ensures the extracted tokens are both statistically relevant and contextually significant. Future work includes optimizing the embedding aggregation technique to further enhance document-level understanding.
 
 ## References
+
 - Robertson, S., & Zaragoza, H. (2009). The Probabilistic Relevance Framework: BM25 and Beyond. *Foundations and Trends in Information Retrieval*.
 - Lample, G., Ballesteros, M., Subramanian, S., Kawakami, K., & Dyer, C. (2016). Neural Architectures for Named Entity Recognition. *Proceedings of NAACL*.
 - Devlin, J., Chang, M. W., Lee, K., & Toutanova, K. (2019). BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding. *arXiv preprint arXiv:1810.04805*.
