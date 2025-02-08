@@ -32,6 +32,257 @@ In this configuration:
 
 When you inject a Kafka client (for example, via `@KafkaClient` on your producer interface), Micronaut will automatically load these properties from your YAML configuration and pass them to the underlying Kafka producer configuration. This approach keeps your code clean and lets you adjust AWS Glue settings without recompiling your code.
 
-For more details on the required properties and their names, refer to the AWS Glue Schema Registry documentation (for example, see citeturn0search2 and citeturn0search3).
+For more details on the required properties and their names, refer to the AWS Glue Schema Registry documentation (for example, see [citeturn0search2](https://github.com/awslabs/aws-glue-schema-registry/blob/master/README.md) and [citeturn0search3](https://docs.aws.amazon.com/glue/latest/dg/schema-registry-integrations.html)).
+
+
+=========
+
+When you configure your AWS Glue Schema Registry to work in “dynamic” mode (i.e. setting the property for the Protobuf message type to “DYNAMIC_MESSAGE”), the serializer/deserializer will use Protobuf’s DynamicMessage class to handle your messages. This mode provides flexibility (for example, when you’re working with messages that might come from different Protobuf definitions) but it does so at the cost of compile‐time type safety. In other words, using DynamicMessage is less “strict” in that it won’t enforce at compile time that the message adheres to your generated Protobuf classes.
+
+If you require strict serialization—that is, you want to ensure that every message exactly matches your Protobuf schema—you should use the “POJO” mode (by setting the property to “POJO”). When set to POJO mode, the AWS Glue serializer/deserializer will rely on your generated Protobuf classes. This means that if you try to serialize an object that does not exactly conform to your Protobuf definition, you’ll get a failure. This is generally recommended for strict schema enforcement.
+
+### How This Affects Your Java Code
+
+If you externalize all AWS Glue–specific configuration in your YAML (or other external configuration files) then your Java code remains almost unchanged. In your code you simply need to specify the classes for your producer and consumer without embedding AWS Glue settings in annotations. For example:
+
+**Producer interface:**
+
+```java
+package com.krickert.search.indexer.connector.solr.kafka;
+
+import com.krickert.search.model.document.IndexDocument;
+import io.micronaut.configuration.kafka.annotation.KafkaClient;
+import io.micronaut.configuration.kafka.annotation.KafkaKey;
+import io.micronaut.configuration.kafka.annotation.Topic;
+import java.util.UUID;
+
+@KafkaClient("downloaded-file-producer")
+public interface IndexerDocumentProducer {
+    @Topic("indexer-document-unprocessed")
+    void sendFileProcessingRequest(@KafkaKey UUID key, IndexDocument request);
+}
+```
+
+**Consumer listener:**
+
+```java
+package com.krickert.search.indexer.connector.solr.kafka;
+
+import com.krickert.search.model.document.IndexDocument;
+import io.micronaut.configuration.kafka.annotation.KafkaListener;
+import io.micronaut.configuration.kafka.annotation.Topic;
+import io.micronaut.configuration.kafka.annotation.OffsetReset;
+import jakarta.inject.Singleton;
+import java.util.ArrayList;
+import java.util.List;
+
+@Singleton
+@KafkaListener(
+    groupId = "indexer-document-test-group",
+    offsetReset = OffsetReset.EARLIEST
+)
+public class IndexerDocumentTestListener {
+
+    private final List<IndexDocument> receivedDocuments = new ArrayList<>();
+
+    @Topic("indexer-document-unprocessed")
+    public void receive(IndexDocument document) {
+        receivedDocuments.add(document);
+    }
+
+    public List<IndexDocument> getReceivedDocuments() {
+        return receivedDocuments;
+    }
+}
+```
+
+_All AWS Glue–specific settings are now configured via your `application.yml` (or equivalent) file._
+
+### Sample YAML Configuration
+
+Here’s an example of what your `application.yml` might look like:
+
+```yaml
+kafka:
+  enabled: true
+  key:
+    serializer: org.apache.kafka.common.serialization.UUIDSerializer
+    deserializer: org.apache.kafka.common.serialization.UUIDDeserializer
+  value:
+    # Use AWS Glue Schema Registry classes for Protobuf
+    serializer: software.amazon.glue.schema.registry.serdes.protobuf.GlueSchemaRegistryKafkaSerializer
+    deserializer: software.amazon.glue.schema.registry.serdes.protobuf.GlueSchemaRegistryKafkaDeserializer
+    # AWS Glue–specific properties are configured here:
+    properties:
+      aws.region: us-east-1
+      aws.registry.name: my-glue-registry
+      aws.schema.name: com.krickert.search.model.document.IndexDocument
+      aws.data.format: PROTOBUF
+      # Use "POJO" for strict serialization using your generated classes;
+      # use "DYNAMIC_MESSAGE" for flexibility (but less strict)
+      aws.protobuf.message.type: POJO
+```
+
+In this configuration:
+
+- The serializer/deserializer classes now point to the AWS Glue Schema Registry implementations.
+- The additional properties (such as AWS region, registry name, and schema name) are fully externalized.
+- By setting `aws.protobuf.message.type` to `POJO`, you ensure strict serialization because only objects conforming to your generated Protobuf class will be accepted. (Switching this to `DYNAMIC_MESSAGE` would allow more flexibility but at the expense of strict type checking.)
+
+### Summary
+
+- **Dynamic vs. Strict:** If you configure the SerDe in dynamic mode (`DYNAMIC_MESSAGE`), AWS Glue will deserialize messages into a DynamicMessage, which is more flexible but does not enforce strict type checking at compile time. For strict serialization, use POJO mode.
+- **Java Code Impact:** Your Java code doesn’t need to change beyond specifying the producer and consumer interfaces/classes as usual. All AWS-specific properties (including those that tell the AWS Glue SerDe how to behave) can be placed in your YAML configuration, keeping your code clean and configuration-driven.
+
+For additional details, you can refer to the [[AWS Glue Schema Registry GitHub README](https://chatgpt.com/c/%EE%88%80cite%EE%88%82turn0search2%EE%88%81)](citeturn0search2) and the [[AWS Glue Schema Registry Developer Guide](https://chatgpt.com/c/%EE%88%80cite%EE%88%82turn0search3%EE%88%81)](citeturn0search3).
+
+==================
+
+You can absolutely move the schema name setting into your Java code rather than having it hard‑coded in your YAML. In other words, instead of providing a global default like
+
+```yaml
+aws.schema.name: com.krickert.search.model.document.IndexDocument
+```
+
+in your configuration, you can override (or supply) that value per producer (or consumer) by programmatically setting it when you build your client’s configuration. For example, you could create a custom Kafka producer factory or use Micronaut’s ability to set properties via annotations on the client interface. One approach is to create a dedicated properties map in a Java configuration class that you inject into your Kafka clients. For example:
+
+```java
+import io.micronaut.context.annotation.Factory;
+import jakarta.inject.Singleton;
+import java.util.HashMap;
+import java.util.Map;
+import org.apache.kafka.clients.producer.ProducerConfig;
+
+@Factory
+public class KafkaProducerConfigFactory {
+
+    @Singleton
+    public Map<String, Object> kafkaProducerProperties() {
+        Map<String, Object> props = new HashMap<>();
+        // Standard Kafka properties:
+        props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092");
+        // AWS Glue Schema Registry properties:
+        // Instead of having these in application.yml, we set them here:
+        props.put("aws.region", "us-east-1");
+        props.put("aws.registry.name", "my-glue-registry");
+        props.put("aws.schema.name", "com.krickert.search.model.document.IndexDocument");
+        props.put("aws.data.format", "PROTOBUF");
+        // Use "POJO" for strict serialization using your generated class;
+        // switch to "DYNAMIC_MESSAGE" for more flexibility
+        props.put("aws.protobuf.message.type", "POJO");
+        // ... include any other Kafka producer settings as needed
+        return props;
+    }
+}
+```
+
+Then, in your producer you can inject this map (Micronaut will merge it with its standard configuration):
+
+```java
+import com.krickert.search.model.document.IndexDocument;
+import io.micronaut.configuration.kafka.annotation.KafkaClient;
+import io.micronaut.configuration.kafka.annotation.KafkaKey;
+import io.micronaut.configuration.kafka.annotation.Topic;
+import jakarta.inject.Inject;
+import java.util.Map;
+import java.util.UUID;
+
+@KafkaClient(id = "downloaded-file-producer")
+public interface IndexerDocumentProducer {
+    @Topic("indexer-document-unprocessed")
+    void sendFileProcessingRequest(@KafkaKey UUID key, IndexDocument request);
+}
+```
+
+As long as your custom properties bean is available in the context, Micronaut’s Kafka integration will use it when constructing the underlying Kafka producer.
+
+### Schema Registration and Updates
+
+Regarding schema registration: you do not have to write a separate piece of code if you enable auto‑registration. The AWS Glue Schema Registry SerDe is designed so that—when configured with auto‑registration enabled—it will automatically register a new schema version if the schema (as defined by your POJO or the proto definition) is not already registered. However, if you prefer full control (for example, when doing everything via Infrastructure as Code, or if you want to explicitly handle schema evolution), you can write a Micronaut singleton bean that registers your schema explicitly using the AWS Glue APIs.
+
+Below is an example of such a bean that reads your Protobuf schema from a resource file and registers it (or registers a new version if it already exists):
+
+```java
+package com.krickert.search.schema;
+
+import com.amazonaws.services.glue.AWSGlue;
+import com.amazonaws.services.glue.AWSGlueClientBuilder;
+import com.amazonaws.services.glue.model.CreateSchemaRequest;
+import com.amazonaws.services.glue.model.CreateSchemaResult;
+import com.amazonaws.services.glue.model.AlreadyExistsException;
+import com.amazonaws.services.glue.model.RegistryId;
+import com.amazonaws.services.glue.model.RegisterSchemaVersionRequest;
+import com.amazonaws.services.glue.model.RegisterSchemaVersionResult;
+import io.micronaut.context.annotation.Context;
+import jakarta.inject.Singleton;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+
+@Singleton
+@Context  // Ensures this bean initializes on startup
+public class GlueSchemaRegistrar {
+
+    private final AWSGlue glueClient;
+    private final String registryName = "my-glue-registry";
+    private final String schemaName = "com.krickert.search.model.document.IndexDocument";
+    private final String dataFormat = "PROTOBUF";
+    private final String compatibility = "BACKWARD"; // Or another mode as needed
+    private final String schemaDefinition;
+
+    public GlueSchemaRegistrar() throws IOException {
+        // Create AWS Glue client using default credentials and region (could be further customized)
+        this.glueClient = AWSGlueClientBuilder.standard()
+                .withRegion("us-east-1")
+                .build();
+
+        // Load your schema definition from a resource file (for example, "index_document.proto" in resources/protobuf)
+        try (InputStream is = getClass().getResourceAsStream("/protobuf/index_document.proto")) {
+            if (is == null) {
+                throw new IOException("Protobuf schema file not found in resources.");
+            }
+            this.schemaDefinition = new String(is.readAllBytes(), StandardCharsets.UTF_8);
+        }
+
+        registerOrUpdateSchema();
+    }
+
+    private void registerOrUpdateSchema() {
+        RegistryId registryId = new RegistryId().withRegistryName(registryName);
+        try {
+            // Try to create the schema. If it doesn’t exist, this will succeed.
+            CreateSchemaRequest createSchemaRequest = new CreateSchemaRequest()
+                    .withRegistryId(registryId)
+                    .withSchemaName(schemaName)
+                    .withDataFormat(dataFormat)
+                    .withCompatibility(compatibility)
+                    .withSchemaDefinition(schemaDefinition);
+            CreateSchemaResult createSchemaResult = glueClient.createSchema(createSchemaRequest);
+            System.out.println("Schema registered with version ID: " + createSchemaResult.getSchemaVersionId());
+        } catch (AlreadyExistsException e) {
+            // If the schema already exists, register a new version.
+            RegisterSchemaVersionRequest registerRequest = new RegisterSchemaVersionRequest()
+                    .withRegistryId(registryId)
+                    .withSchemaName(schemaName)
+                    .withSchemaDefinition(schemaDefinition);
+            RegisterSchemaVersionResult registerResult = glueClient.registerSchemaVersion(registerRequest);
+            System.out.println("New schema version registered with version ID: " + registerResult.getSchemaVersionId());
+        }
+    }
+}
+```
+
+This singleton bean runs at startup (thanks to the `@Context` annotation) and will either create the schema or register a new version if it already exists. If you later update your Protobuf definition (ensuring compatibility according to your chosen mode) you can simply redeploy this code, and it will register the new version. Alternatively, you can create a dedicated administrative endpoint or job that calls this registration logic.
+
+### Summary
+
+- **Specifying Schema Name in Code:** Instead of setting a default in YAML, you can build a custom properties map in a factory bean or use annotation-based properties (for example, via `@Property`) to supply values like `aws.schema.name` on a per‑client basis.
+- **Schema Registration:** Auto‑registration (when enabled) will register a schema automatically if it’s not found. For more control, you can write a Micronaut singleton (like the example above) that registers your schema using the AWS Glue API.
+- **Schema Updates:** AWS Glue Schema Registry supports schema evolution. When you deploy a new version of your schema (and if it’s compatible with previous versions per your registry’s settings), calling the registration API (or letting auto‑registration do its job) will create a new schema version.
+
+This way your Java code stays focused on your producer/consumer logic while all AWS Glue–related configuration and schema management is handled either in your external configuration or through dedicated beans. 
+
+For further details, please refer to the [[AWS Glue Schema Registry GitHub README](https://chatgpt.com/c/%EE%88%80cite%EE%88%82turn0search2%EE%88%81)](citeturn0search2) and the [[AWS Glue Schema Registry Developer Guide](https://chatgpt.com/c/%EE%88%80cite%EE%88%82turn0search3%EE%88%81)](citeturn0search3).
 
 
