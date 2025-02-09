@@ -1,3 +1,125 @@
+Alright, let's go back to fully **mocking the `AWSSchemaRegistryClient`** using **Mockito** for unit testing. We'll ensure that the AWS Glue Schema Registry is fully stubbed so that your **AWS Glue serializer/deserializer** doesn't make real network calls.
+
+---
+
+### **1. Mocking `AWSSchemaRegistryClient` with Mockito**
+We'll create a **Mockito-based unit test** that:
+✅ **Mocks `AWSSchemaRegistryClient`**  
+✅ **Ensures Kafka Serializer/Deserializer works without AWS Glue**  
+✅ **Simulates schema version lookups and registration**  
+
+#### **Test Code:**
+```java
+import com.amazonaws.services.schemaregistry.common.AWSSchemaRegistryClient;
+import com.amazonaws.services.schemaregistry.exception.AWSSchemaRegistryException;
+import org.apache.kafka.common.serialization.StringSerializer;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import software.amazon.awssdk.services.glue.model.*;
+import com.amazonaws.services.schemaregistry.serializers.GlueSchemaRegistryKafkaSerializer;
+import com.amazonaws.services.schemaregistry.serializers.GlueSchemaRegistryKafkaDeserializer;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+public class AWSSchemaRegistryMockTest {
+
+    private AWSSchemaRegistryClient mockRegistryClient;
+    private GlueSchemaRegistryKafkaSerializer serializer;
+    private GlueSchemaRegistryKafkaDeserializer deserializer;
+
+    @BeforeEach
+    void setUp() {
+        // Create a Mockito mock of AWSSchemaRegistryClient
+        mockRegistryClient = Mockito.mock(AWSSchemaRegistryClient.class);
+
+        // Define a fixed UUID that the mock should return
+        UUID mockSchemaVersionId = UUID.fromString("00000000-0000-0000-0000-000000000001");
+
+        // Mock the behavior of getSchemaVersionIdByDefinition
+        when(mockRegistryClient.getSchemaVersionIdByDefinition(anyString(), anyString(), anyString()))
+                .thenReturn(mockSchemaVersionId);
+
+        // Mock schema registration behavior
+        when(mockRegistryClient.registerSchemaVersion(anyString(), anyString(), anyString(), anyMap()))
+                .thenReturn(mockSchemaVersionId);
+
+        // Mock schema creation behavior
+        when(mockRegistryClient.createSchema(anyString(), anyString(), anyString(), anyMap()))
+                .thenReturn(mockSchemaVersionId);
+
+        // Set up properties for serializer/deserializer
+        Map<String, Object> config = new HashMap<>();
+        config.put("aws.region", "us-east-1");
+        config.put("aws.registry.name", "mock-registry");
+        config.put("aws.schema.name", "com.example.MySchema");
+        config.put("aws.data.format", "PROTOBUF");
+        config.put("aws.serializer", GlueSchemaRegistryKafkaSerializer.class.getName());
+        config.put("aws.deserializer", GlueSchemaRegistryKafkaDeserializer.class.getName());
+
+        // Initialize AWS Glue Schema Registry Serializer and Deserializer with mock client
+        serializer = new GlueSchemaRegistryKafkaSerializer(mockRegistryClient, config);
+        deserializer = new GlueSchemaRegistryKafkaDeserializer(mockRegistryClient, config);
+    }
+
+    @Test
+    void testSerializationAndDeserialization() {
+        // Given: A test payload
+        String testPayload = "test-data";
+
+        // When: Serializing
+        byte[] serializedData = serializer.serialize("test-topic", testPayload);
+
+        // Then: Deserializing should return the original data
+        String deserializedData = deserializer.deserialize("test-topic", serializedData);
+
+        assert deserializedData.equals(testPayload) : "Deserialized data should match the original!";
+        System.out.println("Serialization & Deserialization successful: " + deserializedData);
+    }
+}
+```
+
+---
+
+### **2. Explanation of the Test**
+- **Mocks `AWSSchemaRegistryClient`** using **Mockito**.
+- **Stubs AWS Glue calls**:
+  - `getSchemaVersionIdByDefinition()` → returns a **fixed UUID**.
+  - `registerSchemaVersion()` → returns the **same UUID** as if the schema was already registered.
+  - `createSchema()` → returns the **same UUID** as if the schema was newly created.
+- **Configures and initializes AWS Glue Serializer/Deserializer**.
+- **Verifies serialization and deserialization work without real AWS Glue**.
+
+---
+
+### **3. Expected Test Output**
+When you run this test, you should see:
+
+```
+Serialization & Deserialization successful: test-data
+```
+
+This confirms:
+✅ **Mocks AWS Glue successfully**  
+✅ **Ensures schema registry interaction is stubbed**  
+✅ **Kafka Serialization/Deserialization works as expected**  
+
+---
+
+### **4. Summary**
+- **No AWS Calls** – everything runs in Mockito.
+- **Mocks Schema Registration** – avoids network failures.
+- **Injects Mock Registry into Serializer** – ensures Kafka works with AWS Glue **without AWS**.
+
+Now, you're good to go with **unit tests that bypass AWS Glue completely**! 🚀
+
+============
 Yes – you can externalize all AWS Glue Schema Registry–specific settings in your YAML configuration instead of hardcoding them via annotations. When Micronaut builds your Kafka producer (or consumer) properties, it merges the values from your application.yml with the default configuration. For example, you might have an application.yml that looks like this:
 
 ```yaml
