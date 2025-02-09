@@ -414,3 +414,94 @@ As for updating the schema definition, AWS Glue Schema Registry supports schema 
 This approach lets your Java code remain clean (just specifying producer/consumer classes and using annotations) while all AWS-specific behavior is driven either by per‑client annotations or by test-specific stubs for integration testing.
 
 For more details on the inner workings, see the [[AWS Glue Schema Registry GitHub repository](https://chatgpt.com/c/%EE%88%80cite%EE%88%82turn0search2%EE%88%81)](citeturn0search2) and the related Stack Overflow discussions (for example, citeturn0search4).
+
+
+
+
+You have two main options for “mocking” the AWS calls so that your tests don’t try to connect to AWS:
+
+1. **Provide a Stub Implementation by Subclassing AWSSchemaRegistryClient**  
+   Since AWSSchemaRegistryClient is a concrete class that requires a real GlueClient (or its configuration) in its constructors, one common approach in tests is to create a subclass that overrides the methods that make external calls. You can use the constructor that takes a GlueClient and supply a dummy (or Mockito‑mocked) GlueClient. For example, in your test source you could write:
+
+   ```java
+   package com.example.test;
+
+   import com.amazonaws.services.schemaregistry.common.AWSSchemaRegistryClient;
+   import com.amazonaws.services.schemaregistry.exception.AWSSchemaRegistryException;
+   import com.amazonaws.services.schemaregistry.common.configs.GlueSchemaRegistryConfiguration;
+   import org.mockito.Mockito;
+   import software.amazon.awssdk.services.glue.GlueClient;
+   import jakarta.inject.Singleton;
+   import io.micronaut.context.annotation.Replaces;
+
+   import java.util.Map;
+   import java.util.UUID;
+
+   @Singleton
+   @Replaces(AWSSchemaRegistryClient.class)
+   public class StubAWSSchemaRegistryClient extends AWSSchemaRegistryClient {
+
+       // Create a dummy GlueClient using Mockito
+       private static final GlueClient DUMMY_GLUE_CLIENT = Mockito.mock(GlueClient.class);
+
+       // For tests we can ignore retryPolicy and configuration details
+       public StubAWSSchemaRegistryClient(GlueSchemaRegistryConfiguration config) {
+           // Use the constructor that takes a GlueClient
+           super(DUMMY_GLUE_CLIENT);
+       }
+
+       @Override
+       public UUID getSchemaVersionIdByDefinition(String schemaDefinition, String schemaName, String dataFormat)
+               throws AWSSchemaRegistryException {
+           // Always return a fixed UUID for testing purposes
+           return UUID.fromString("00000000-0000-0000-0000-000000000001");
+       }
+
+       @Override
+       public UUID registerSchemaVersion(String schemaDefinition, String schemaName, String dataFormat, 
+                                           Map<String, String> metadata) throws AWSSchemaRegistryException {
+           return UUID.fromString("00000000-0000-0000-0000-000000000002");
+       }
+
+       @Override
+       public UUID createSchema(String schemaName, String dataFormat, String schemaDefinition, 
+                                Map<String, String> metadata) throws AWSSchemaRegistryException {
+           return UUID.fromString("00000000-0000-0000-0000-000000000003");
+       }
+   }
+   ```
+
+   By annotating your stub with `@Replaces(AWSSchemaRegistryClient.class)`, Micronaut will inject your stub into any SerDe classes or other beans that depend on AWSSchemaRegistryClient. (You can also use a similar approach for other parts of the AWS Glue client stack if needed.)  
+
+2. **Mock the Underlying GlueClient Using a Mocking Framework**  
+   If you prefer to use a mocking framework (like Mockito) directly in your test, you could configure your test application context so that when an AWSSchemaRegistryClient is needed, you provide an instance created with a mock GlueClient. For example, in your test setup you might do something like:
+
+   ```java
+   GlueClient mockGlueClient = Mockito.mock(GlueClient.class);
+   // Configure the mock to return expected responses when methods are called.
+   // For example, when getSchemaByDefinition is called, have it return a dummy response.
+   // Then create the AWSSchemaRegistryClient using the constructor that takes a GlueClient:
+   AWSSchemaRegistryClient clientUnderTest =
+       new AWSSchemaRegistryClient(mockGlueClient);
+   ```
+
+   Then, register this instance in your Micronaut test context (either via a test configuration or a bean factory) so that your SerDe uses it instead of the real one.
+
+### About Schema Registration and Evolution
+
+Regarding your question on schema registration and updating:  
+- **Auto‑Registration:**  
+  If auto‑registration is enabled in your GlueSchemaRegistryConfiguration (or if you call the registration code explicitly), then when your serializer (or your custom registration bean) calls getORRegisterSchemaVersionId it will check the local cache; if the schema isn’t found it will try to register it.  
+- **Updating the Schema:**  
+  AWS Glue Schema Registry supports schema evolution. When you update your Protobuf definition, if the new version is compatible (for example, with BACKWARD compatibility), you can simply redeploy your registration code (or let auto‑registration kick in) and a new version will be created.  
+- **IaC Integration:**  
+  For a fully IaC approach you might want to run the schema registration as part of your deployment pipeline. However, if you want to handle it in Java, you can write a Micronaut singleton (similar to a “GlueSchemaRegistrar” bean) that reads your proto file (or uses your generated POJO) and calls createSchema or registerSchemaVersion accordingly. With the stubbed AWSSchemaRegistryClient in your tests, those calls won’t hit AWS; in production, they will call the actual Glue client.
+
+### In Summary
+
+- You cannot simply “implement” AWSSchemaRegistryClient because it’s a concrete class with required dependencies. Instead, create a stub subclass that overrides the methods making external calls, and instantiate it using a dummy or mocked GlueClient.
+- Use Micronaut’s `@Replaces` annotation (or your preferred DI technique) so that in tests your SerDe uses your stub.
+- With your stub in place, the internal cache (schemaDefinitionToVersionCache) will be populated with your dummy UUIDs.
+- For production, you can write a separate singleton (or incorporate registration into your application’s startup) that reads your proto file or POJO and registers the schema. This code can then also handle updates by calling the appropriate Glue client methods.
+
+This approach lets you keep your production code configuration‐driven (with settings supplied via YAML or code) while ensuring that in tests no actual AWS calls are made.
