@@ -505,3 +505,174 @@ Regarding your question on schema registration and updating:
 - For production, you can write a separate singleton (or incorporate registration into your application’s startup) that reads your proto file or POJO and registers the schema. This code can then also handle updates by calling the appropriate Glue client methods.
 
 This approach lets you keep your production code configuration‐driven (with settings supplied via YAML or code) while ensuring that in tests no actual AWS calls are made.
+
+
+
+To set up a testing environment in Micronaut that emulates AWS Managed Streaming for Apache Kafka (MSK) and AWS Glue Schema Registry using LocalStack, you can utilize Testcontainers to manage LocalStack instances. LocalStack supports MSK and Glue services, allowing you to simulate these AWS services locally. While LocalStack uses a Kafka-compatible broker, it does not support replacing this with Redpanda.
+
+**Prerequisites:**
+
+- Java 11 or higher
+- Micronaut framework
+- Maven or Gradle for dependency management
+- Testcontainers library
+
+**Steps:**
+
+1. **Add Dependencies:**
+
+   Include the necessary dependencies in your `build.gradle` or `pom.xml` file:
+
+   For Maven (`pom.xml`):
+
+   ```xml
+   <dependencies>
+       <!-- Micronaut dependencies -->
+       <dependency>
+           <groupId>io.micronaut</groupId>
+           <artifactId>micronaut-runtime</artifactId>
+           <version>${micronaut.version}</version>
+       </dependency>
+       <!-- Testcontainers for JUnit 5 -->
+       <dependency>
+           <groupId>org.testcontainers</groupId>
+           <artifactId>junit-jupiter</artifactId>
+           <version>${testcontainers.version}</version>
+           <scope>test</scope>
+       </dependency>
+       <!-- Testcontainers LocalStack module -->
+       <dependency>
+           <groupId>org.testcontainers</groupId>
+           <artifactId>localstack</artifactId>
+           <version>${testcontainers.version}</version>
+           <scope>test</scope>
+       </dependency>
+       <!-- AWS SDK for Glue Schema Registry -->
+       <dependency>
+           <groupId>software.amazon.awssdk</groupId>
+           <artifactId>glue</artifactId>
+           <version>${aws.sdk.version}</version>
+       </dependency>
+       <!-- AWS Glue Schema Registry Serializer/Deserializer -->
+       <dependency>
+           <groupId>com.amazonaws</groupId>
+           <artifactId>aws-glue-schema-registry-kafka-serializer</artifactId>
+           <version>${aws.glue.serializer.version}</version>
+       </dependency>
+   </dependencies>
+   ```
+
+   For Gradle (`build.gradle`):
+
+   ```groovy
+   dependencies {
+       // Micronaut dependencies
+       implementation("io.micronaut:micronaut-runtime:$micronautVersion")
+       // Testcontainers for JUnit 5
+       testImplementation("org.testcontainers:junit-jupiter:$testcontainersVersion")
+       // Testcontainers LocalStack module
+       testImplementation("org.testcontainers:localstack:$testcontainersVersion")
+       // AWS SDK for Glue Schema Registry
+       implementation("software.amazon.awssdk:glue:$awsSdkVersion")
+       // AWS Glue Schema Registry Serializer/Deserializer
+       implementation("com.amazonaws:aws-glue-schema-registry-kafka-serializer:$awsGlueSerializerVersion")
+   }
+   ```
+
+2. **Configure Testcontainers with LocalStack:**
+
+   Create a JUnit 5 test class that sets up LocalStack with MSK and Glue services enabled:
+
+   ```java
+   import org.junit.jupiter.api.Test;
+   import org.junit.jupiter.api.extension.ExtendWith;
+   import org.testcontainers.containers.localstack.LocalStackContainer;
+   import org.testcontainers.junit.jupiter.Container;
+   import org.testcontainers.junit.jupiter.Testcontainers;
+   import org.testcontainers.utility.DockerImageName;
+
+   @Testcontainers
+   public class LocalStackTest {
+
+       @Container
+       public LocalStackContainer localStack = new LocalStackContainer(DockerImageName.parse("localstack/localstack:latest"))
+           .withServices(LocalStackContainer.Service.MSK, LocalStackContainer.Service.GLUE);
+
+       @Test
+       public void testLocalStackSetup() {
+           // Your test code here
+       }
+   }
+   ```
+
+   This configuration starts a LocalStack container with MSK and Glue services enabled.
+
+3. **Configure Micronaut for Kafka:**
+
+   In your `application-test.yml` (or `application-test.properties`), configure Micronaut to connect to the Kafka broker provided by LocalStack:
+
+   ```yaml
+   kafka:
+     bootstrap:
+       servers: localhost:9092
+     producer:
+       key:
+         serializer: org.apache.kafka.common.serialization.StringSerializer
+       value:
+         serializer: com.amazonaws.services.schemaregistry.serializers.GlueSchemaRegistryKafkaSerializer
+     consumer:
+       key:
+         deserializer: org.apache.kafka.common.serialization.StringDeserializer
+       value:
+         deserializer: com.amazonaws.services.schemaregistry.serializers.GlueSchemaRegistryKafkaDeserializer
+   aws:
+     glue:
+       endpoint: http://localhost:4566
+       region: us-east-1
+   ```
+
+   Ensure that the `bootstrap.servers` and Glue endpoint match the configuration of your LocalStack container.
+
+4. **Register a Schema with Glue Schema Registry:**
+
+   Before producing or consuming messages, register your Protobuf schema with the Glue Schema Registry:
+
+   ```java
+   import software.amazon.awssdk.services.glue.GlueClient;
+   import software.amazon.awssdk.services.glue.model.CreateSchemaRequest;
+   import software.amazon.awssdk.services.glue.model.DataFormat;
+
+   public class SchemaRegistryUtil {
+
+       private final GlueClient glueClient;
+
+       public SchemaRegistryUtil(GlueClient glueClient) {
+           this.glueClient = glueClient;
+       }
+
+       public void registerSchema(String schemaName, String schemaDefinition) {
+           CreateSchemaRequest request = CreateSchemaRequest.builder()
+               .schemaName(schemaName)
+               .dataFormat(DataFormat.PROTOBUF)
+               .schemaDefinition(schemaDefinition)
+               .build();
+           glueClient.createSchema(request);
+       }
+   }
+   ```
+
+   Use this utility to register your Protobuf schema before running your tests.
+
+5. **Write Your Tests:**
+
+   With the environment set up, you can write tests that produce and consume messages using the AWS Glue Schema Registry serializers and deserializers.
+
+**Note:**
+
+- Ensure that your Protobuf schemas are correctly defined and that the serializers/deserializers are properly configured to use them.
+
+- LocalStack's MSK service uses a Kafka-compatible broker, but it does not support replacing this with Redpanda.
+
+By following these steps, you can create a local testing environment that closely mirrors your production setup using MSK and Glue Schema Registry, allowing for effective testing of your Micronaut applications. 
+
+
