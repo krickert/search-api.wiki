@@ -286,3 +286,131 @@ This way your Java code stays focused on your producer/consumer logic while all 
 For further details, please refer to the [[AWS Glue Schema Registry GitHub README](https://chatgpt.com/c/%EE%88%80cite%EE%88%82turn0search2%EE%88%81)](citeturn0search2) and the [[AWS Glue Schema Registry Developer Guide](https://chatgpt.com/c/%EE%88%80cite%EE%88%82turn0search3%EE%88%81)](citeturn0search3).
 
 
+You can avoid making live AWS calls in tests by “mocking” (or stubbing) the AWS Glue client that the SerDe uses under the hood. In this case, you don’t need to pre‑populate the internal cache manually; you just need to provide a test implementation of the interface that the Glue SerDe uses (namely, the AWSSchemaRegistryClient) so that when the SchemaByDefinitionFetcher calls getSchemaVersionIdByDefinition (or registerSchemaVersion/createSchema), your stub returns a fixed UUID.
+
+For example, you can create a test bean that replaces the default AWSSchemaRegistryClient. In your test environment (or in a dedicated test source set), you can write something like this:
+
+```java
+package com.example.test;
+
+import com.amazonaws.services.schemaregistry.AWSSchemaRegistryClient;
+import com.amazonaws.services.schemaregistry.exception.AWSSchemaRegistryException;
+import jakarta.inject.Singleton;
+import io.micronaut.context.annotation.Replaces;
+
+import java.util.Map;
+import java.util.UUID;
+
+@Singleton
+@Replaces(AWSSchemaRegistryClient.class)
+public class StubAWSSchemaRegistryClient implements AWSSchemaRegistryClient {
+
+    @Override
+    public UUID getSchemaVersionIdByDefinition(String schemaDefinition, String schemaName, String dataFormat)
+        throws AWSSchemaRegistryException {
+        // Return a fixed UUID for testing; this value will be cached by SchemaByDefinitionFetcher.
+        return UUID.fromString("00000000-0000-0000-0000-000000000001");
+    }
+
+    @Override
+    public UUID registerSchemaVersion(String schemaDefinition, String schemaName, String dataFormat,
+                                        Map<String, String> metadata) throws AWSSchemaRegistryException {
+        return UUID.fromString("00000000-0000-0000-0000-000000000002");
+    }
+
+    @Override
+    public UUID createSchema(String schemaName, String dataFormat, String schemaDefinition,
+                             Map<String, String> metadata) throws AWSSchemaRegistryException {
+        return UUID.fromString("00000000-0000-0000-0000-000000000003");
+    }
+
+    // Implement other methods if required (or leave them as no-ops) for your test purposes.
+}
+```
+
+With this stub in place, when your producer (or consumer) code uses the Glue Schema Registry SerDe, any call that would normally trigger a network call will instead hit your stub and return a dummy UUID. This, in turn, populates the internal cache (schemaDefinitionToVersionCache) with your predefined value so that no real AWS connection is attempted.
+
+### How This Affects Your YAML and Code
+
+You mentioned that you had to set the property for data format in the annotation because Micronaut YAML wasn’t preserving it. You can continue to do that if necessary, but the key point is that once the property (for example, via
+
+```java
+@Property(name = AWSSchemaRegistryConstants.DATA_FORMAT, value = "PROTOBUF")
+```
+
+) is set on your producer or consumer bean, then the serializer/deserializer will pick it up. With the stubbed client registered in the application context, calls such as getORRegisterSchemaVersionId will simply return your dummy values.
+
+Your Java code for the producer and consumer remains essentially the same (with the proper AWS Glue SerDe classes and any necessary property annotations), for example:
+
+**Producer Interface:**
+
+```java
+package com.krickert.search.indexer.connector.solr.kafka;
+
+import com.krickert.search.model.document.IndexDocument;
+import io.micronaut.configuration.kafka.annotation.KafkaClient;
+import io.micronaut.configuration.kafka.annotation.KafkaKey;
+import io.micronaut.configuration.kafka.annotation.Topic;
+import io.micronaut.context.annotation.Property;
+import java.util.UUID;
+
+@KafkaClient(id = "downloaded-file-producer",
+    properties = {
+        @Property(name = "aws.protobuf.message.type", value = "POJO"),
+        @Property(name = "dataFormat", value = "PROTOBUF") // needed since YAML didn’t preserve it
+    }
+)
+public interface IndexerDocumentProducer {
+    @Topic("indexer-document-unprocessed")
+    void sendFileProcessingRequest(@KafkaKey UUID key, IndexDocument request);
+}
+```
+
+**Consumer Listener:**
+
+```java
+package com.krickert.search.indexer.connector.solr.kafka;
+
+import com.krickert.search.model.document.IndexDocument;
+import io.micronaut.configuration.kafka.annotation.KafkaListener;
+import io.micronaut.configuration.kafka.annotation.Topic;
+import io.micronaut.configuration.kafka.annotation.OffsetReset;
+import jakarta.inject.Singleton;
+import java.util.ArrayList;
+import java.util.List;
+
+@Singleton
+@KafkaListener(
+    groupId = "indexer-document-test-group",
+    offsetReset = OffsetReset.EARLIEST
+)
+public class IndexerDocumentTestListener {
+
+    private final List<IndexDocument> receivedDocuments = new ArrayList<>();
+
+    @Topic("indexer-document-unprocessed")
+    public void receive(IndexDocument document) {
+        receivedDocuments.add(document);
+    }
+
+    public List<IndexDocument> getReceivedDocuments() {
+        return receivedDocuments;
+    }
+}
+```
+
+And your YAML (if used for other settings) might now omit the global schema name setting, since you’re specifying it per client via annotations or through your custom configuration in Java.
+
+### Schema Updates
+
+As for updating the schema definition, AWS Glue Schema Registry supports schema evolution. If auto‑registration is enabled (or if you call your registration code explicitly), when you deploy a new version of your schema (for example, after changing your Protobuf definition) you can simply run the registration logic again. In a production setup you might prefer to manage schema updates via your Infrastructure as Code (IaC) pipeline, but you can also write a Micronaut singleton (like the GlueSchemaRegistrar shown in a previous example) that reads the proto file (or the schema from your generated POJO) and registers it. That code can be triggered at application startup or via a dedicated endpoint. In your test (or IaC) environment, your stubbed client would simply return your dummy UUIDs, but in production the real client would interact with AWS Glue and update the schema accordingly.
+
+### Summary
+
+- **Mocking AWS Calls:** You can create a stub implementation of AWSSchemaRegistryClient (using @Replaces) to avoid making real AWS calls. This stub returns fixed UUIDs that populate the cache in SchemaByDefinitionFetcher.
+- **Specifying Properties in Code:** If you don’t want defaults in YAML, you can set properties (such as dataFormat or aws.schema.name) in annotations or via a custom configuration bean.
+- **Schema Registration & Updates:** Auto‑registration will handle schema registration and updating as long as your client is configured correctly. If you want explicit control, you can write a Micronaut singleton that uses the AWS Glue API to register or update your schema based on your proto file or POJO.
+  
+This approach lets your Java code remain clean (just specifying producer/consumer classes and using annotations) while all AWS-specific behavior is driven either by per‑client annotations or by test-specific stubs for integration testing.
+
+For more details on the inner workings, see the [[AWS Glue Schema Registry GitHub repository](https://chatgpt.com/c/%EE%88%80cite%EE%88%82turn0search2%EE%88%81)](citeturn0search2) and the related Stack Overflow discussions (for example, citeturn0search4).
