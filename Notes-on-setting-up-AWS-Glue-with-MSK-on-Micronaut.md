@@ -1,93 +1,187 @@
-Since the `schemaDefinitionToVersionCache` field is a **Guava LoadingCache**, it's using an **internal Guava cache class** that prevents direct modification via reflection.
+Here's how to integrate this with Micronaut's configuration system while maintaining testability:
 
-Instead of **reflection**, we can use **Mockito spying** to **mock the behavior of the cache** and make it return our expected UUID when queried.
+### 1. Create Configuration Classes
 
----
-
-### **Solution: Use Mockito Spy to Mock Cache Behavior**
-Rather than modifying the cache directly, **Mockito can intercept calls** and return the expected UUID.
-
-#### **Updated Test Code:**
 ```java
-import com.amazonaws.services.schemaregistry.common.AWSSchemaRegistryClient;
-import com.amazonaws.services.schemaregistry.common.Schema;
-import com.amazonaws.services.schemaregistry.common.SchemaByDefinitionFetcher;
-import com.amazonaws.services.schemaregistry.common.configs.GlueSchemaRegistryConfiguration;
-import com.amazonaws.services.schemaregistry.exception.AWSSchemaRegistryException;
-import com.google.common.cache.LoadingCache;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
+@ConfigurationProperties("aws.glue")
+public class GlueConfiguration {
+    private String region;
+    private String endpoint;
+    private String registryName;
+    private String schemaName;
+    private String dataFormat = "PROTOBUF";
+    private boolean schemaAutoRegistration = true;
+    private String protobufMessageType = "POJO";
+    
+    // Getters and setters
+}
 
-import java.util.HashMap;
-import java.util.Map;
-import java.util.UUID;
+@ConfigurationProperties("aws.credentials")
+public class AwsCredentialsConfiguration {
+    private String accessKeyId;
+    private String secretKey;
+    private String sessionToken;
+    
+    // Getters and setters
+}
+```
 
-import static org.mockito.Mockito.*;
+### 2. Create Serializer/Deserializer Factory
 
-public class AWSSchemaRegistryMockTest {
+```java
+@Factory
+public class GlueSerDeFactory {
 
-    private AWSSchemaRegistryClient mockRegistryClient;
-    private GlueSchemaRegistryConfiguration mockConfig;
-    private SchemaByDefinitionFetcher schemaFetcher;
-    private UUID mockSchemaVersionId;
-    private LoadingCache<Schema, UUID> mockCache;
-
-    @BeforeEach
-    void setUp() throws Exception {
-        // Create a mock of AWSSchemaRegistryClient
-        mockRegistryClient = Mockito.mock(AWSSchemaRegistryClient.class);
-
-        // Create a mock GlueSchemaRegistryConfiguration
-        mockConfig = Mockito.mock(GlueSchemaRegistryConfiguration.class);
-        when(mockConfig.getCacheSize()).thenReturn(100);
-        when(mockConfig.getTimeToLiveMillis()).thenReturn(60000L);
-        when(mockConfig.isSchemaAutoRegistrationEnabled()).thenReturn(true);
-
-        // Initialize SchemaByDefinitionFetcher with the mocked AWS client
-        schemaFetcher = new SchemaByDefinitionFetcher(mockRegistryClient, mockConfig);
-
-        // Create a mock UUID to return
-        mockSchemaVersionId = UUID.fromString("00000000-0000-0000-0000-000000000001");
-
-        // Mock the internal cache to return the expected schema version ID
-        mockCache = Mockito.mock(LoadingCache.class);
-        when(mockCache.get(any(Schema.class))).thenReturn(mockSchemaVersionId);
-
-        // Inject the mocked cache using reflection
-        injectMockCache(mockCache);
+    @Singleton
+    public GlueSchemaRegistryKafkaSerializer glueSerializer(
+            GlueConfiguration glueConfig,
+            AwsCredentialsConfiguration awsCreds) {
+        
+        return new GlueSchemaRegistryKafkaSerializer(
+            () -> AwsSessionCredentials.create(
+                awsCreds.getAccessKeyId(),
+                awsCreds.getSecretKey(),
+                awsCreds.getSessionToken()
+            ),
+            null,
+            createConfigMap(glueConfig)
+        );
     }
 
-    private void injectMockCache(LoadingCache<Schema, UUID> mockCache) throws Exception {
-        var cacheField = SchemaByDefinitionFetcher.class.getDeclaredField("schemaDefinitionToVersionCache");
-        cacheField.setAccessible(true);
-        cacheField.set(schemaFetcher, mockCache);
+    @Singleton
+    public GlueSchemaRegistryKafkaDeserializer glueDeserializer(
+            GlueConfiguration glueConfig,
+            AwsCredentialsConfiguration awsCreds) {
+            
+        return new GlueSchemaRegistryKafkaDeserializer(
+            () -> AwsSessionCredentials.create(
+                awsCreds.getAccessKeyId(),
+                awsCreds.getSecretKey(),
+                awsCreds.getSessionToken()
+            ),
+            createConfigMap(glueConfig)
+        );
     }
 
-    @Test
-    void testSchemaLookupFromCache() throws AWSSchemaRegistryException {
-        // Attempt to retrieve the schema version ID (should come from the mocked cache)
-        UUID retrievedSchemaId = schemaFetcher.getORRegisterSchemaVersionId(
-                "test-schema-definition", "test-schema", "PROTOBUF", new HashMap<>());
-
-        assert retrievedSchemaId.equals(mockSchemaVersionId) : "Schema ID should match mock cache UUID!";
-        System.out.println("Schema lookup successful: " + retrievedSchemaId);
+    private Map<String, Object> createConfigMap(GlueConfiguration config) {
+        Map<String, Object> configs = new HashMap<>();
+        configs.put(AWSSchemaRegistryConstants.AWS_REGION, config.getRegion());
+        configs.put(AWSSchemaRegistryConstants.AWS_ENDPOINT, config.getEndpoint());
+        configs.put(AWSSchemaRegistryConstants.REGISTRY_NAME, config.getRegistryName());
+        configs.put(AWSSchemaRegistryConstants.SCHEMA_NAME, config.getSchemaName());
+        configs.put(AWSSchemaRegistryConstants.DATA_FORMAT, config.getDataFormat());
+        configs.put(AWSSchemaRegistryConstants.SCHEMA_AUTO_REGISTRATION_SETTING, 
+                   String.valueOf(config.isSchemaAutoRegistration()));
+        configs.put(AWSSchemaRegistryConstants.PROTOBUF_MESSAGE_TYPE, 
+                   config.getProtobufMessageType());
+        return configs;
     }
 }
 ```
 
----
+### 3. Configure application.yml
 
-### **🚀 Why This Works**
-✅ **Mocks `LoadingCache` instead of modifying it**  
-✅ **Ensures `get(Schema)` returns a predefined UUID**  
-✅ **Uses `injectMockCache()` to replace cache via reflection** (safe modification)  
-✅ **No IllegalAccessException errors**  
-
----
-
-### **📝 Expected Output**
+```yaml
+aws:
+  glue:
+    region: us-west-2
+    endpoint: http://localhost:5000
+    registry-name: dev-registry
+    schema-name: indexer-document-unprocessed
+  credentials:
+    access-key-id: test
+    secret-key: test
+    session-token: test-session
 ```
-Schema lookup successful: 00000000-0000-0000-0000-000000000001
+
+### 4. Create Kafka Producer/Consumer
+
+```java
+@KafkaClient(
+    id = "glue-protobuf-producer",
+    properties = {
+        @Property(name = ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, 
+                 value = "com.amazonaws.services.schemaregistry.serializers.GlueSchemaRegistryKafkaSerializer")
+    }
+)
+public interface GlueProtobufProducer {
+    @Topic("test-topic")
+    void send(@KafkaKey String key, IndexDocument value);
+}
+
+@KafkaListener(
+    groupId = "test-group",
+    properties = {
+        @Property(name = ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG,
+                 value = "com.amazonaws.services.schemaregistry.deserializers.GlueSchemaRegistryKafkaDeserializer")
+    }
+)
+public class GlueProtobufConsumer {
+    
+    @Topic("test-topic")
+    public void receive(IndexDocument document) {
+        // Handle document
+    }
+}
 ```
-🎉 **Your test now works perfectly without AWS!** 🚀
+
+### 5. Test Configuration
+
+```java
+@MicronautTest
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+public class GlueSchemaRegistryTest {
+
+    @Inject
+    GlueProtobufProducer producer;
+
+    @Inject
+    GlueClient glueClient;
+
+    static GenericContainer<?> moto = new GenericContainer<>("motoserver/moto:latest")
+        .withExposedPorts(5000)
+        .withEnv("MOTO_SERVICE", "glue");
+
+    @BeforeAll
+    static void setup(ApplicationContext context) {
+        moto.start();
+        
+        TestPropertyProvider propertyProvider = TestPropertyProvider.of(
+            "aws.glue.endpoint" -> "http://localhost:" + moto.getMappedPort(5000),
+            "aws.credentials.access-key-id" -> "test",
+            "aws.credentials.secret-key" -> "test",
+            "aws.credentials.session-token" -> "test-session"
+        );
+        
+        context.registerSingleton(TestPropertyProvider.class, propertyProvider);
+        
+        // Create registry
+        GlueClient testClient = GlueClient.builder()
+            .endpointOverride(URI.create("http://localhost:" + moto.getMappedPort(5000)))
+            .credentialsProvider(() -> AwsSessionCredentials.create("test", "test", "test-session"))
+            .region(Region.US_WEST_2)
+            .build();
+            
+        testClient.createRegistry(CreateRegistryRequest.builder()
+            .registryName("dev-registry")
+            .build());
+    }
+
+    @Test
+    void testRoundTrip() {
+        IndexDocument doc = buildTestDocument();
+        producer.send("key", doc);
+        
+        // Verify consumption
+        // (You'd need test consumer logic here)
+    }
+}
+```
+
+### Key Advantages:
+1. **Proper Configuration** - All settings managed via Micronaut config
+2. **Testable** - Easy to override endpoints/credentials for testing
+3. **DI Integration** - Serializer/deserializer instances managed by Micronaut
+4. **No Hacks** - Uses official Micronaut and AWS SDK patterns
+
+This approach maintains the clarity of your standalone test while integrating properly with Micronaut's configuration system. The factories ensure proper dependency injection, and the test configuration allows clean container management.
