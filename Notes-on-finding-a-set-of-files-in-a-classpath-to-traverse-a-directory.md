@@ -5,6 +5,7 @@ Below is a simplified solution where the resource finder returns a collection of
 ### ResourceReference.java
 
 ```java
+import com.google.protobuf.ByteString;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -39,13 +40,30 @@ public class ResourceReference {
 
     /**
      * Opens a fresh InputStream for this resource.
-     * This method uses the helper in ResourceUtil so that if the resource
+     * This method leverages the helper in ResourceUtil so that if the resource
      * is inside a jar (zip) file, the FileSystem is re‑opened.
+     *
+     * @return an InputStream to the resource.
+     * @throws IOException if an I/O error occurs.
      */
     public InputStream openInputStream() throws IOException {
         return ResourceUtil.openFreshInputStream(resourceUri);
     }
+
+    /**
+     * Convenience helper that converts the resource into a Protocol Buffers ByteString.
+     * This method reads the entire content of the resource into memory.
+     *
+     * @return a ByteString representing the resource's content.
+     * @throws IOException if an I/O error occurs.
+     */
+    public ByteString asByteStream() throws IOException {
+        try (InputStream is = openInputStream()) {
+            return ByteString.readFrom(is);
+        }
+    }
 }
+
 ```
 
 ---
