@@ -17,13 +17,26 @@ public class ResourceReference {
 
     public ResourceReference(URI resourceUri) {
         this.resourceUri = resourceUri;
-        // Extract the filename from the URI path.
         String path = resourceUri.getPath();
-        int lastSlash = path.lastIndexOf('/');
-        this.filename = (lastSlash >= 0) ? path.substring(lastSlash + 1) : path;
-        // Extract the extension (if any).
-        int dotIndex = filename.lastIndexOf('.');
-        this.extension = (dotIndex >= 0) ? filename.substring(dotIndex + 1) : "";
+        if (path == null || path.isEmpty()) {
+            // Fallback: use the entire URI string if no path is available.
+            this.filename = resourceUri.toString();
+        } else {
+            int lastSlash = path.lastIndexOf('/');
+            if (lastSlash == -1 || lastSlash == path.length() - 1) {
+                // No slash found or the slash is the last character: use the entire path.
+                this.filename = path;
+            } else {
+                // Extract the filename after the last slash.
+                this.filename = path.substring(lastSlash + 1);
+            }
+        }
+        int dotIndex = this.filename.lastIndexOf('.');
+        if (dotIndex > 0 && dotIndex < this.filename.length() - 1) {
+            this.extension = this.filename.substring(dotIndex + 1);
+        } else {
+            this.extension = "";
+        }
     }
 
     public URI getResourceUri() {
@@ -63,6 +76,7 @@ public class ResourceReference {
         }
     }
 }
+
 
 ```
 
