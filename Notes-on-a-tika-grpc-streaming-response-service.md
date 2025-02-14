@@ -202,3 +202,44 @@ If your current proto expects a single document object (with one metadata field 
 ---
 
 This example should give you a good starting point for streaming Tika output directly through your gRPC service while keeping memory usage low and preserving data types in your metadata.
+
+
+==`import com.google.protobuf.ListValue;
+import com.google.protobuf.Value;
+import mypackage.BatchEmbeddingsReply; // adjust package as needed
+
+public final class EmbeddingUtil {
+
+    private EmbeddingUtil() {
+        // Prevent instantiation
+    }
+
+    /**
+     * Converts a BatchEmbeddingsReply into a ListValue of ListValues. Each inner ListValue
+     * represents one embedding (a list of float values), preserving the grouping.
+     *
+     * @param reply the BatchEmbeddingsReply containing embeddings
+     * @return a ListValue where each element is a ListValue representing an embedding
+     */
+    public static ListValue batchEmbeddingsReplyToListValue(BatchEmbeddingsReply reply) {
+        return ListValue.newBuilder()
+            .addAllValues(
+                reply.getEmbeddingsList().stream()
+                    // For each Embedding, build an inner ListValue of its float values
+                    .map(embedding -> {
+                        ListValue innerList = ListValue.newBuilder()
+                            .addAllValues(
+                                embedding.getEmbeddingList().stream()
+                                    .map(f -> Value.newBuilder().setNumberValue(f).build())
+                                    .toList() // JDK 21's toList() collector
+                            )
+                            .build();
+                        // Wrap the inner ListValue in a Value
+                        return Value.newBuilder().setListValue(innerList).build();
+                    })
+                    .toList() // Collect all the embedding values into a list
+            )
+            .build();
+    }
+}
+`
