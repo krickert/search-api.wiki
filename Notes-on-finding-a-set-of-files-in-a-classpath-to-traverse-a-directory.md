@@ -98,12 +98,13 @@ public class ResourceUtil {
     /**
      * Opens a fresh InputStream for the given resource URI.
      * Supports both "file:" and "jar:" URIs.
+     * 
+     * In the jar case, if the FileSystem is already open, it will be shared
+     * and not closed when the stream is closed, to avoid interfering with other users.
      *
-     * @param uri the resource URI (for example, "file:/path/to/file" or
-     *            "jar:file:/path/to/jar.jar!/internal/path")
-     * @return an InputStream to the resource. In the jar case, the InputStream is wrapped
-     *         so that closing it also closes the re‑opened FileSystem.
-     * @throws IOException if an error occurs while opening the stream.
+     * @param uri the resource URI (e.g., "file:/path/to/file" or "jar:file:/path/to/jar.jar!/internal/path")
+     * @return an InputStream for the resource.
+     * @throws IOException if an I/O error occurs.
      */
     public static InputStream openFreshInputStream(URI uri) throws IOException {
         if ("jar".equals(uri.getScheme())) {
@@ -113,26 +114,31 @@ public class ResourceUtil {
             if (separatorIndex == -1) {
                 throw new IOException("Invalid jar URI: " + uriStr);
             }
-            // Extract the jar file URI portion (ending with "!/")
+            // Extract the jar file system URI (ending with "!/")
             String jarUriStr = uriStr.substring(0, separatorIndex + 2);
             URI jarUri = URI.create(jarUriStr);
             // The internal entry path is after "!/"
             String entryPath = uriStr.substring(separatorIndex + 2);
             Map<String, String> env = Collections.singletonMap("create", "false");
             FileSystem fs;
+            boolean fsOpened; // true if we created a new FS, false if it already existed.
             try {
                 fs = FileSystems.newFileSystem(jarUri, env);
+                fsOpened = true;
             } catch (FileSystemAlreadyExistsException e) {
                 fs = FileSystems.getFileSystem(jarUri);
+                fsOpened = false;
             }
             Path freshPath = fs.getPath(entryPath);
             InputStream is = Files.newInputStream(freshPath);
-            // Wrap the stream so that closing it also closes the FileSystem.
+            // Wrap the InputStream so that if we opened a new FS, closing the stream closes it.
             return new FilterInputStream(is) {
                 @Override
                 public void close() throws IOException {
                     super.close();
-                    fs.close();
+                    if (fsOpened) {
+                        fs.close();
+                    }
                 }
             };
         } else if ("file".equals(uri.getScheme())) {
