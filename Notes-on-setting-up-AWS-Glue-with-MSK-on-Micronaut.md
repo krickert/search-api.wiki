@@ -1,3 +1,45 @@
+h1. Two ways property vs yaml
+
+property files will not screw up the camel case that AWS code doesn't like in a yaml file.  That will allow for the full config that way.
+
+```properties
+# Environment
+micronaut.environments=aws-prod
+
+# Kafka Bootstrap and Security
+micronaut.kafka.environments.aws-prod.bootstrap.servers=${KAFKA_BOOTSTRAP_SERVERS}
+micronaut.kafka.environments.aws-prod.security.protocol=SASL_SSL
+micronaut.kafka.environments.aws-prod.sasl.mechanism=AWS_MSK_IAM
+micronaut.kafka.environments.aws-prod.sasl.jaas.config=software.amazon.msk.auth.iam.IAMLoginModule required;
+
+# Schema Registry Configuration
+micronaut.kafka.environments.aws-prod.schema.registry.url=${SCHEMA_REGISTRY_ENDPOINT}
+micronaut.kafka.environments.aws-prod.schema.registry.aws.region=${AWS_REGION}
+micronaut.kafka.environments.aws-prod.schema.registry.aws.credentials.access-key-id=${AWS_ACCESS_KEY_ID}
+micronaut.kafka.environments.aws-prod.schema.registry.aws.credentials.secret-key=${AWS_SECRET_ACCESS_KEY}
+
+# Producer Configuration
+micronaut.kafka.environments.aws-prod.producer.properties.key.serializer=io.micronaut.serde.kafka.UUIDSerializer
+micronaut.kafka.environments.aws-prod.producer.properties.value.serializer=com.amazonaws.services.schemaregistry.serializers.protobuf.GlueSchemaRegistryProtobufSerializer
+micronaut.kafka.environments.aws-prod.producer.properties.schema.registry.url=${SCHEMA_REGISTRY_ENDPOINT}
+micronaut.kafka.environments.aws-prod.producer.properties.aws.glue.schema.registry.region=${AWS_REGION}
+micronaut.kafka.environments.aws-prod.producer.properties.aws.glue.schema.registry.dataFormat=PROTOBUF
+micronaut.kafka.environments.aws-prod.producer.properties.com.amazonaws.services.schemaregistry.metadata.version=*
+micronaut.kafka.environments.aws-prod.producer.properties.com.amazonaws.services.schemaregistry.name=${SCHEMA_NAME}
+
+# Consumer Configuration
+micronaut.kafka.environments.aws-prod.consumer.properties.key.deserializer=io.micronaut.serde.kafka.UUIDDeserializer
+micronaut.kafka.environments.aws-prod.consumer.properties.value.deserializer=com.amazonaws.services.schemaregistry.serializers.protobuf.GlueSchemaRegistryProtobufDeserializer
+micronaut.kafka.environments.aws-prod.consumer.properties.schema.registry.url=${SCHEMA_REGISTRY_ENDPOINT}
+micronaut.kafka.environments.aws-prod.consumer.properties.aws.glue.schema.registry.region=${AWS_REGION}
+micronaut.kafka.environments.aws-prod.consumer.properties.aws.glue.schema.registry.dataFormat=PROTOBUF
+
+
+```
+
+This should work
+
+
 Here's how to integrate this with Micronaut's configuration system while maintaining testability:
 
 ### 1. Create Configuration Classes
