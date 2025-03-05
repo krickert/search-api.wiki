@@ -255,3 +255,117 @@ public class SharePointTikaCrawler {
   The final merged object includes SharePoint metadata, Tika-parsed metadata and text, and the ACLs (which may include group ACLs).
 
 This complete code sample provides a starting point for building a scalable SharePoint Online crawler integrated with Tika parsing and ACL extraction.
+
+
+# Tika only 
+
+Below is an example of how you might leverage Tika 3.1’s built‑in Microsoft Graph (MS Graph) crawler to handle much of the heavy lifting for crawling SharePoint Online. In Tika 3.1 the Pipes framework has been extended with an MS Graph fetcher that supports paging (so that millions of records aren’t loaded in memory at once), retrieving file content, metadata, and even ACLs. (You’ll need to supply a proper tika‑config.xml that declares and configures the “msgraph” fetcher with your authentication details.)
+
+The following sample shows a minimal integration where Tika’s fetcher is used to retrieve a document from a SharePoint tree; the fetched data (content stream, metadata, and ACL information) is then passed to Tika’s parser and merged into a custom merged object:
+
+```java
+import org.apache.tika.config.TikaConfig;
+import org.apache.tika.metadata.Metadata;
+import org.apache.tika.parser.AutoDetectParser;
+import org.apache.tika.parser.ParseContext;
+import org.apache.tika.sax.BodyContentHandler;
+import org.apache.tika.pipes.fetcher.Fetcher;
+import org.apache.tika.pipes.fetcher.FetcherJob;
+import org.apache.tika.pipes.fetcher.FetcherResult;
+import org.xml.sax.ContentHandler;
+
+import java.io.InputStream;
+
+public class TikaMSGraphCrawler {
+
+    public static void main(String[] args) throws Exception {
+        // Initialize Tika with your configuration (which must include the MS Graph fetcher)
+        TikaConfig tikaConfig = TikaConfig.getDefaultConfig();
+
+        // Create and configure a fetcher job for the MS Graph fetcher.
+        // The job parameters (siteId, driveId, folderId, etc.) must be set according to your environment.
+        FetcherJob job = new FetcherJob();
+        job.setFetcherName("msgraph"); // must match the name defined in tika-config.xml
+        job.getParameters().put("siteId", "your-site-id");
+        job.getParameters().put("driveId", "your-drive-id");
+        job.getParameters().put("folderId", "root"); // starting point; could be any folder id
+
+        // Get the MS Graph fetcher instance from Tika
+        Fetcher fetcher = tikaConfig.getFetcher(job.getFetcherName());
+
+        // Loop through the results; paging is handled internally by the fetcher job
+        while (job.hasNext()) {
+            FetcherResult result = fetcher.fetch(job);
+            if (result != null) {
+                // Use Tika's AutoDetectParser to extract text and additional metadata
+                Metadata metadata = result.getMetadata();
+                ContentHandler handler = new BodyContentHandler(-1); // no limit
+                AutoDetectParser parser = new AutoDetectParser();
+                try (InputStream stream = result.getInputStream()) {
+                    parser.parse(stream, handler, metadata, new ParseContext());
+                }
+                // Get ACL info as provided by the fetcher (the type of this data depends on your configuration)
+                Object aclData = result.getAdditionalData("acls");
+
+                // Merge SharePoint data (from metadata), extracted content, and ACLs into one object.
+                MergedDocument merged = mergeData(metadata, handler.toString(), aclData);
+                System.out.println("Merged Document: " + merged);
+            }
+        }
+    }
+
+    /**
+     * Merges the Tika-parsed metadata, text content, and ACL information
+     * into a single domain object.
+     */
+    public static MergedDocument mergeData(Metadata metadata, String content, Object aclData) {
+        // In a real application you would extract and map the individual fields as needed.
+        return new MergedDocument(metadata, content, aclData);
+    }
+
+    /**
+     * A simple POJO to hold merged document data.
+     */
+    public static class MergedDocument {
+        private final Metadata metadata;
+        private final String content;
+        private final Object aclData;
+
+        public MergedDocument(Metadata metadata, String content, Object aclData) {
+            this.metadata = metadata;
+            this.content = content;
+            this.aclData = aclData;
+        }
+
+        @Override
+        public String toString() {
+            return "MergedDocument{" +
+                   "metadata=" + metadata +
+                   ", content='" + (content != null
+                        ? content.substring(0, Math.min(content.length(), 100)) + "..."
+                        : "null") + '\'' +
+                   ", aclData=" + aclData +
+                   '}';
+        }
+    }
+}
+```
+
+---
+
+### Explanation
+
+- **TikaConfig & Pipes Fetcher:**  
+  Tika 3.1’s configuration (typically via a *tika-config.xml* file) now includes an MS Graph fetcher. By calling `TikaConfig.getDefaultConfig()`, you load this configuration so that the “msgraph” fetcher can be retrieved by name. This fetcher is built to handle pagination (so you don’t load millions of records into memory) and to fetch not only file content but also metadata and ACLs.
+
+- **FetcherJob Parameters:**  
+  The job is configured with parameters like `"siteId"`, `"driveId"`, and `"folderId"`. These values will tell the fetcher where to start crawling in your SharePoint Online tree.
+
+- **Processing Results:**  
+  For each fetched item (returned as a `FetcherResult`), an input stream is provided that is parsed using an `AutoDetectParser` (which uses Tika under the hood). Additional data—such as ACL information—is assumed to be provided via the fetcher’s additional data mechanism (here retrieved with a key like `"acls"`).
+
+- **Memory Efficiency:**  
+  The Tika Pipes framework automatically handles paging so that you don’t need to load the entire SharePoint tree into memory.
+
+This code shows how upgrading to Tika 3.1 can simplify your implementation by offloading most of the heavy lifting (authentication, paging, fetching content, metadata, and ACLs) to the built‑in Microsoft Graph crawler. Adjust the configuration and job parameters to suit your SharePoint Online environment and authentication requirements.
+
