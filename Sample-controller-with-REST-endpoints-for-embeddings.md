@@ -1,0 +1,72 @@
+```java
+package com.example.controller;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+import io.micronaut.http.MediaType;
+import io.micronaut.http.annotation.*;
+import io.micronaut.openapi.annotation.*;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.*;
+import io.swagger.v3.oas.annotations.parameters.*;
+import io.swagger.v3.oas.annotations.responses.*;
+import jakarta.inject.Inject;
+import java.util.*;
+
+@Controller("/api/embeddings")
+public class EmbeddingController {
+
+    private final EmbeddingService embeddingService;
+
+    @Inject
+    public EmbeddingController(EmbeddingService embeddingService) {
+        this.embeddingService = embeddingService;
+    }
+
+    @Operation(summary = "Get embeddings by JSON POST",
+        description = "Submit JSON with either 'texts' (array of strings) or 'text' (single string).")
+    @ApiResponse(content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(oneOf = {MultiEmbeddingResponse.class, SingleEmbeddingResponse.class})))
+    @Post(consumes = MediaType.APPLICATION_JSON, produces = MediaType.APPLICATION_JSON)
+    public Object getEmbeddingsFromJson(@Body EmbeddingRequest request) {
+        if (request.texts() != null && !request.texts().isEmpty()) {
+            List<float[]> embeddings = embeddingService.getEmbeddings(request.texts());
+            return new MultiEmbeddingResponse(embeddings);
+        } else if (request.text() != null) {
+            float[] embedding = embeddingService.getEmbedding(request.text());
+            return new SingleEmbeddingResponse(embedding);
+        } else {
+            throw new IllegalArgumentException("Request must contain either 'texts' or 'text'");
+        }
+    }
+
+    @Operation(summary = "Get embeddings via GET",
+        description = "Use multiple 'text' query params for multiple texts or a single 'text' for one.")
+    @Parameters({
+        @Parameter(name = "text", description = "Text(s) to embed", required = true, schema = @Schema(type = "string"))
+    })
+    @ApiResponse(content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(oneOf = {MultiEmbeddingResponse.class, SingleEmbeddingResponse.class})))
+    @Get(produces = MediaType.APPLICATION_JSON)
+    public Object getEmbeddingsFromQuery(@QueryValue("text") List<String> texts) {
+        if (texts.size() == 1) {
+            float[] embedding = embeddingService.getEmbedding(texts.getFirst());
+            return new SingleEmbeddingResponse(embedding);
+        } else {
+            List<float[]> embeddings = embeddingService.getEmbeddings(texts);
+            return new MultiEmbeddingResponse(embeddings);
+        }
+    }
+
+    public record EmbeddingRequest(
+        @JsonProperty("texts") List<String> texts,
+        @JsonProperty("text") String text
+    ) {}
+
+    public record MultiEmbeddingResponse(
+        @JsonProperty("embeddings") List<float[]> embeddings
+    ) {}
+
+    public record SingleEmbeddingResponse(
+        @JsonProperty("embedding") float[] embedding
+    ) {}
+
+}
+```
