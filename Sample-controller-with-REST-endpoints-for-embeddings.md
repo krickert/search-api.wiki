@@ -1,15 +1,13 @@
 ```java
 package com.example.controller;
 
-import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.databind.JsonSerializer;
-import com.fasterxml.jackson.databind.SerializerProvider;
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import io.micronaut.core.annotation.Introspected;
-import io.micronaut.serde.annotation.Serdeable;
 import io.micronaut.http.MediaType;
 import io.micronaut.http.annotation.*;
+import io.micronaut.serde.Serializer;
+import io.micronaut.serde.Encoder;
+import io.micronaut.serde.Serializer;
+import io.micronaut.serde.annotation.Serdeable;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.*;
 import io.swagger.v3.oas.annotations.parameters.*;
@@ -63,59 +61,59 @@ public class EmbeddingController {
         }
     }
 
+    @Inject
+    private EmbeddingService embeddingService;
+
     @Introspected
     @Serdeable.Deserializable
-    public record EmbeddingRequest(
-        @JsonProperty("texts") List<String> texts,
-        @JsonProperty("text") String text
-    ) {}
+    public record EmbeddingRequest(List<String> texts, String text) {}
 
     @Introspected
     @Serdeable.Serializable
     public record MultiEmbeddingResponse(
-        @JsonProperty("embeddings")
-        @JsonSerialize(using = FloatArrayListSerializer.class)
+        @Serdeable.Serializable(using = FloatArrayListSerializer.class)
         List<float[]> embeddings
     ) {}
 
     @Introspected
     @Serdeable.Serializable
     public record SingleEmbeddingResponse(
-        @JsonProperty("embedding")
-        @JsonSerialize(using = FloatArraySerializer.class)
+        @Serdeable.Serializable(using = FloatArraySerializer.class)
         float[] embedding
     ) {}
 
-    public static class FloatArraySerializer extends JsonSerializer<float[]> {
-        private static final ThreadLocal<DecimalFormat> formatter =
-            ThreadLocal.withInitial(() -> {
-                DecimalFormat df = new DecimalFormat("0.0000000000");
-                df.setGroupingUsed(false);
-                return df;
-            });
+    public static class FloatArraySerializer implements Serializer<float[]> {
+        private static final ThreadLocal<DecimalFormat> formatter = ThreadLocal.withInitial(() -> {
+            DecimalFormat df = new DecimalFormat("0.0000000000");
+            df.setGroupingUsed(false);
+            return df;
+        });
 
         @Override
-        public void serialize(float[] values, JsonGenerator gen, SerializerProvider serializers) throws IOException {
-            gen.writeStartArray();
+        public void serialize(Encoder encoder, EncoderContext context, float[] values) throws IOException {
+            Encoder arrayEncoder = encoder.encodeArray(context);
             DecimalFormat df = formatter.get();
             for (float value : values) {
-                gen.writeNumber(df.format(value));
+                arrayEncoder.encodeFloat(Float.parseFloat(df.format(value)), context);
             }
-            gen.writeEndArray();
+            arrayEncoder.finishStructure();
         }
     }
 
-    public static class FloatArrayListSerializer extends JsonSerializer<List<float[]>> {
+    public static class FloatArrayListSerializer implements Serializer<List<float[]>> {
         private static final FloatArraySerializer floatArraySerializer = new FloatArraySerializer();
 
         @Override
-        public void serialize(List<float[]> list, JsonGenerator gen, SerializerProvider serializers) throws IOException {
-            gen.writeStartArray();
+        public void serialize(Encoder encoder, EncoderContext context, List<float[]> list) throws IOException {
+            Encoder arrayEncoder = encoder.encodeArray(context);
             for (float[] array : list) {
-                floatArraySerializer.serialize(array, gen, serializers);
+                floatArraySerializer.serialize(arrayEncoder, context, array);
             }
-            gen.writeEndArray();
+            arrayEncoder.finishStructure();
         }
     }
+
+    private final EmbeddingService embeddingService;
 }
+
 ```
