@@ -2,6 +2,10 @@
 package com.example.controller;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.databind.JsonSerializer;
+import com.fasterxml.jackson.databind.SerializerProvider;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import io.micronaut.http.MediaType;
 import io.micronaut.http.annotation.*;
 import io.micronaut.openapi.annotation.*;
@@ -10,6 +14,9 @@ import io.swagger.v3.oas.annotations.media.*;
 import io.swagger.v3.oas.annotations.parameters.*;
 import io.swagger.v3.oas.annotations.responses.*;
 import jakarta.inject.Inject;
+
+import java.io.IOException;
+import java.text.DecimalFormat;
 import java.util.*;
 
 @Controller("/api/embeddings")
@@ -61,12 +68,35 @@ public class EmbeddingController {
     ) {}
 
     public record MultiEmbeddingResponse(
-        @JsonProperty("embeddings") List<float[]> embeddings
+        @JsonProperty("embeddings")
+        @JsonSerialize(contentUsing = FloatArraySerializer.class)
+        List<float[]> embeddings
     ) {}
 
     public record SingleEmbeddingResponse(
-        @JsonProperty("embedding") float[] embedding
+        @JsonProperty("embedding")
+        @JsonSerialize(using = FloatArraySerializer.class)
+        float[] embedding
     ) {}
 
+    public static class FloatArraySerializer extends JsonSerializer<float[]> {
+
+        private static final ThreadLocal<DecimalFormat> formatter =
+            ThreadLocal.withInitial(() -> {
+                DecimalFormat df = new DecimalFormat("0.0000000000");
+                df.setGroupingUsed(false);
+                return df;
+            });
+
+        @Override
+        public void serialize(float[] values, JsonGenerator gen, SerializerProvider serializers) throws IOException {
+            gen.writeStartArray();
+            DecimalFormat df = formatter.get();
+            for (float value : values) {
+                gen.writeNumber(df.format(value));
+            }
+            gen.writeEndArray();
+        }
+    }
 }
 ```
