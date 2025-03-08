@@ -85,10 +85,10 @@ public class EmbeddingController {
                               EncoderContext context,
                               Argument<? extends float[]> type,
                               float[] values) throws IOException {
-            Encoder arrayEncoder = encoder.encodeArray(context);
+            Encoder arrayEncoder = encoder.encodeArray(type);
             DecimalFormat df = formatter.get();
             for (float value : values) {
-                arrayEncoder.encodeFloat(Float.parseFloat(df.format(value)), context);
+                arrayEncoder.encodeFloat(Float.parseFloat(df.format(value)));
             }
             arrayEncoder.finishStructure();
         }
@@ -102,12 +102,18 @@ public class EmbeddingController {
                               EncoderContext context,
                               Argument<? extends List<float[]>> type,
                               List<float[]> list) throws IOException {
-            Encoder arrayEncoder = encoder.encodeArray(context);
+            Encoder arrayEncoder = encoder.encodeArray(type);
             for (float[] array : list) {
                 floatArraySerializer.serialize(arrayEncoder, context, Argument.of(float[].class), array);
             }
             arrayEncoder.finishStructure();
         }
     }
+
+    private static final ThreadLocal<DecimalFormat> formatter = ThreadLocal.withInitial(() -> {
+        DecimalFormat df = new DecimalFormat("0.0000000000");
+        df.setGroupingUsed(false);
+        return df;
+    });
 }
 ```
