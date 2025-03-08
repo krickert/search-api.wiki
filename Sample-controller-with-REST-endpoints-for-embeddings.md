@@ -1,4 +1,4 @@
-```java
+```java 
 package com.example.controller;
 
 import io.micronaut.core.annotation.Introspected;
@@ -28,42 +28,55 @@ public class EmbeddingController {
         this.embeddingService = embeddingService;
     }
 
-    @Operation(summary = "Get embeddings by JSON POST",
-        description = "Submit JSON with either 'texts' (array of strings) or 'text' (single string).")
-    @ApiResponse(content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(oneOf = {MultiEmbeddingResponse.class, SingleEmbeddingResponse.class})))
-    @Post(consumes = MediaType.APPLICATION_JSON, produces = MediaType.APPLICATION_JSON)
-    public Object getEmbeddingsFromJson(@Body EmbeddingRequest request) {
-        if (request.texts() != null && !request.texts().isEmpty()) {
-            List<float[]> embeddings = embeddingService.getEmbeddings(request.texts());
-            return new MultiEmbeddingResponse(embeddings);
-        } else if (request.text() != null) {
-            float[] embedding = embeddingService.getEmbedding(request.text());
-            return new SingleEmbeddingResponse(embedding);
-        } else {
-            throw new IllegalArgumentException("Request must contain either 'texts' or 'text'");
-        }
+    @Operation(summary = "Get single embedding (predict) via GET",
+        description = "Use a single 'text' query param to get one embedding.")
+    @Parameter(name = "text", description = "Single text to embed", required = true)
+    @ApiResponse(content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(implementation = SingleEmbeddingResponse.class)))
+    @Get(uri = "/predict", produces = MediaType.APPLICATION_JSON)
+    public SingleEmbeddingResponse predict(@QueryValue("text") String text) {
+        float[] embedding = embeddingService.getEmbedding(text);
+        return new SingleEmbeddingResponse(embedding);
     }
 
-    @Operation(summary = "Get embeddings via GET",
-        description = "Use multiple 'text' query params for multiple texts or a single 'text' for one.")
-    @Parameters({
-        @Parameter(name = "text", description = "Text(s) to embed", required = true, schema = @Schema(type = "string"))
-    })
-    @ApiResponse(content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(oneOf = {MultiEmbeddingResponse.class, SingleEmbeddingResponse.class})))
-    @Get(produces = MediaType.APPLICATION_JSON)
-    public Object getEmbeddingsFromQuery(@QueryValue("text") List<String> texts) {
-        if (texts.size() == 1) {
-            float[] embedding = embeddingService.getEmbedding(texts.getFirst());
-            return new SingleEmbeddingResponse(embedding);
-        } else {
-            List<float[]> embeddings = embeddingService.getEmbeddings(texts);
-            return new MultiEmbeddingResponse(embeddings);
-        }
+    @Operation(summary = "Get batch embeddings (batchPredict) via GET",
+        description = "Use multiple 'text' query params to get multiple embeddings.")
+    @Parameter(name = "text", description = "Texts to embed", required = true)
+    @ApiResponse(content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(implementation = MultiEmbeddingResponse.class)))
+    @Get(uri = "/batchPredict", produces = MediaType.APPLICATION_JSON)
+    public MultiEmbeddingResponse batchPredict(@QueryValue("text") List<String> texts) {
+        List<float[]> embeddings = embeddingService.getEmbeddings(texts);
+        return new MultiEmbeddingResponse(embeddings);
+    }
+
+    @Operation(summary = "Get single embedding (predict) via JSON POST",
+        description = "Submit JSON with a single 'text' to get one embedding.")
+    @ApiResponse(content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(implementation = SingleEmbeddingResponse.class)))
+    @Post(uri = "/predict", consumes = MediaType.APPLICATION_JSON, produces = MediaType.APPLICATION_JSON)
+    public SingleEmbeddingResponse predictJson(@Body SingleTextRequest request) {
+        float[] embedding = embeddingService.getEmbedding(request.text());
+        return new SingleEmbeddingResponse(embedding);
+    }
+
+    @Operation(summary = "Get batch embeddings via JSON POST",
+        description = "Submit JSON with 'texts' (array of strings) to get multiple embeddings.")
+    @ApiResponse(content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(implementation = MultiEmbeddingResponse.class)))
+    @Post(uri = "/batchPredict", consumes = MediaType.APPLICATION_JSON, produces = MediaType.APPLICATION_JSON)
+    public MultiEmbeddingResponse batchPredictJson(@Body BatchEmbeddingRequest request) {
+        List<float[]> embeddings = embeddingService.getEmbeddings(request.texts());
+        return new MultiEmbeddingResponse(embeddings);
     }
 
     @Introspected
     @Serdeable.Deserializable
     public record EmbeddingRequest(List<String> texts, String text) {}
+
+    @Introspected
+    @Serdeable.Deserializable
+    public record SingleTextRequest(String text) {}
+
+    @Introspected
+    @Serdeable.Deserializable
+    public record MultiTextRequest(List<String> texts) {}
 
     @Introspected
     @Serdeable.Serializable
@@ -109,11 +122,5 @@ public class EmbeddingController {
             arrayEncoder.finishStructure();
         }
     }
-
-    private static final ThreadLocal<DecimalFormat> formatter = ThreadLocal.withInitial(() -> {
-        DecimalFormat df = new DecimalFormat("0.0000000000");
-        df.setGroupingUsed(false);
-        return df;
-    });
 }
 ```
