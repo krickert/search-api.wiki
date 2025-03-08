@@ -2,9 +2,9 @@
 package com.example.controller;
 
 import io.micronaut.core.annotation.Introspected;
+import io.micronaut.core.type.Argument;
 import io.micronaut.http.MediaType;
 import io.micronaut.http.annotation.*;
-import io.micronaut.serde.Serializer;
 import io.micronaut.serde.Encoder;
 import io.micronaut.serde.Serializer;
 import io.micronaut.serde.annotation.Serdeable;
@@ -61,26 +61,17 @@ public class EmbeddingController {
         }
     }
 
-    @Inject
-    private EmbeddingService embeddingService;
-
     @Introspected
     @Serdeable.Deserializable
     public record EmbeddingRequest(List<String> texts, String text) {}
 
     @Introspected
     @Serdeable.Serializable
-    public record MultiEmbeddingResponse(
-        @Serdeable.Serializable(using = FloatArrayListSerializer.class)
-        List<float[]> embeddings
-    ) {}
+    public record MultiEmbeddingResponse(List<float[]> embeddings) {}
 
     @Introspected
     @Serdeable.Serializable
-    public record SingleEmbeddingResponse(
-        @Serdeable.Serializable(using = FloatArraySerializer.class)
-        float[] embedding
-    ) {}
+    public record SingleEmbeddingResponse(float[] embedding) {}
 
     public static class FloatArraySerializer implements Serializer<float[]> {
         private static final ThreadLocal<DecimalFormat> formatter = ThreadLocal.withInitial(() -> {
@@ -90,7 +81,10 @@ public class EmbeddingController {
         });
 
         @Override
-        public void serialize(Encoder encoder, EncoderContext context, float[] values) throws IOException {
+        public void serialize(Encoder encoder,
+                              EncoderContext context,
+                              Argument<? extends float[]> type,
+                              float[] values) throws IOException {
             Encoder arrayEncoder = encoder.encodeArray(context);
             DecimalFormat df = formatter.get();
             for (float value : values) {
@@ -104,16 +98,16 @@ public class EmbeddingController {
         private static final FloatArraySerializer floatArraySerializer = new FloatArraySerializer();
 
         @Override
-        public void serialize(Encoder encoder, EncoderContext context, List<float[]> list) throws IOException {
+        public void serialize(Encoder encoder,
+                              EncoderContext context,
+                              Argument<? extends List<float[]>> type,
+                              List<float[]> list) throws IOException {
             Encoder arrayEncoder = encoder.encodeArray(context);
             for (float[] array : list) {
-                floatArraySerializer.serialize(arrayEncoder, context, array);
+                floatArraySerializer.serialize(arrayEncoder, context, Argument.of(float[].class), array);
             }
             arrayEncoder.finishStructure();
         }
     }
-
-    private final EmbeddingService embeddingService;
 }
-
 ```
