@@ -1,3 +1,181 @@
+<html><head></head><body><p>Having each pipeline step run behind a load-balanced set of containers (like on Kubernetes/ECS/EKS) with multiple instances per step is common and quite effective.</p>
+<p>Given you're deploying this in AWS (or eventually Azure) using load-balanced containers, here’s how to approach this clearly and efficiently:</p>
+<hr>
+<h2>1. <strong>Your Immediate Pipeline Setup (No Streams, Async calls)</strong></h2>
+<p>If each step (<code inline="">forward</code>) is running behind multiple container replicas, then <strong>unary asynchronous RPC calls</strong> are typically easiest to load-balance initially.</p>
+<h3><strong>Why unary first (without stream)?</strong></h3>
+<ul>
+<li>
+<p><strong>Easy Horizontal Scaling:</strong><br>
+Unary async calls are stateless and easy to horizontally scale behind a load balancer or Kubernetes Service.</p>
+</li>
+<li>
+<p><strong>Simpler debugging and logging:</strong><br>
+Each call has clear start/end boundaries.</p>
+</li>
+<li>
+<p><strong>Better support for retries:</strong><br>
+You can easily implement retries if a downstream pipeline step temporarily fails.</p>
+</li>
+<li>
+<p><strong>Great starting point:</strong><br>
+You’ll quickly see if your bottlenecks justify the complexity of streaming.</p>
+</li>
+</ul>
+<hr>
+<h2>2. When to Use gRPC Streaming with Load-Balanced Services</h2>
+<p>Streaming might help in these cases:</p>
+<ul>
+<li>
+<p><strong>Persistent connections reduce overhead</strong> when you're handling millions of short-lived requests per second, and connection establishment overhead becomes a bottleneck.</p>
+</li>
+<li>
+<p><strong>Reduced latency</strong> for critical pipelines, as streams offer continuous connections and rapid message passing.</p>
+</li>
+<li>
+<p><strong>Backpressure</strong>: the receiving service can throttle traffic if overwhelmed.</p>
+</li>
+</ul>
+<p>However, there's an important caveat:</p>
+<blockquote>
+<p><strong>Load balancing with gRPC streaming</strong> is complex because streams are persistent. Typically, streams are balanced at connection time—not per-message. Once a connection is opened, all messages for that stream go to a single server instance.</p>
+</blockquote>
+<ul>
+<li>This means your load balancer should use advanced algorithms like:
+<ul>
+<li><strong>HTTP/2-aware (e.g., gRPC-aware)</strong> load balancing in Kubernetes with a service mesh (e.g., <strong>Linkerd</strong> or <strong>Istio</strong>).</li>
+<li>Or use <strong>gRPC-specific load balancing</strong> (client-side load balancing).</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2>2.1 Streaming in Kubernetes/AWS ECS/EKS:</h2>
+<ul>
+<li>Standard AWS Application Load Balancers (ALB) don’t support streaming gRPC by default. Use <strong>Network Load Balancers (NLB)</strong> if streaming is required.</li>
+<li><strong>Kubernetes services</strong>: Typically use headless services, ClusterIP, or <strong>gRPC Load Balancing</strong> integrated via service mesh tools (<strong>Linkerd</strong>, <strong>Istio</strong>, or <strong>Envoy</strong>) for better streaming compatibility.</li>
+<li>If you must use streaming later, plan to incorporate service meshes for efficient routing.</li>
+</ul>
+<hr>
+<h2>3. Recommended Implementation (Immediate Action):</h2>
+<p>Given your setup and the goal of simplicity, scalability, and ease of debugging:</p>
+<p>✅ <strong>Recommended now</strong>:</p>
+<ul>
+<li>Remove the <code inline="">stream</code> keyword for now:</li>
+</ul>
+<pre><code class="language-proto">rpc forward(PipeStream) returns (PipeStream);
+</code></pre>
+<ul>
+<li>
+<p>Use async gRPC clients from your Java codebase for parallelism.</p>
+</li>
+<li>
+<p>Deploy multiple instances behind a load balancer or Kubernetes service.</p>
+</li>
+<li>
+<p>Use Kubernetes services or AWS ALBs to balance unary calls easily:</p>
+</li>
+</ul>
+<pre><code>[Pipeline Step A containers] → Service Load Balancer → [Pipeline Step B containers] → Service Load Balancer → Step C → Solr
+</code></pre>
+<p>Each step can independently scale replicas without complexity.</p>
+<hr>
+<h2>4. Async Client Example (Recommended):</h2>
+<p>Your Java client could look like this:</p>
+<pre><code class="language-java">PipelineSearviceGrpc.PipelineSearviceStub asyncStub = PipelineSearviceGrpc.newStub(channel);
+
+// Call downstream asynchronously
+asyncStub.forward(pipeStreamRequest, new StreamObserver&lt;PipeStream&gt;() {
+    @Override
+    public void onNext(PipeStream response) {
+        if (response.getSuccess()) {
+            // Forward succeeded
+        } else {
+            // handle failure
+        }
+    }
+
+    @Override
+    public void onError(Throwable t) {
+        // log, retry, or fallback logic
+    }
+
+    @Override
+    public void onCompleted() {
+        // done
+    }
+});
+</code></pre>
+<p>Using async clients ensures you don’t block threads and maximize performance.</p>
+<hr>
+<h2>5. How to Evaluate if Streaming Is Worth It Later?</h2>
+<p>If you reach throughput limitations or see overhead in thousands of new connections, evaluate streaming:</p>
+<ul>
+<li>Measure time spent per connection setup vs actual work processing.</li>
+<li>Evaluate if connection overhead becomes a significant latency bottleneck.</li>
+<li>If streaming benefits outweigh complexity, then incorporate gRPC streaming with a Kubernetes service mesh.</li>
+</ul>
+<hr>
+<h2>5. Container Scaling Strategy:</h2>
+<ul>
+<li>Start with simple <strong>Horizontal Pod Autoscaler (HPA)</strong> in Kubernetes.</li>
+<li>Each pipeline step can independently scale, based on CPU usage or queue lengths.</li>
+<li>Kafka can buffer incoming traffic spikes, and downstream services can scale independently.</li>
+</ul>
+<pre><code>Kafka Topic → Pipeline Step 1 (Parse) → Kafka → Pipeline Step 2 (Embedder) → Kafka → Pipeline Step 3 (Solr Indexer)
+</code></pre>
+<p><strong>Kafka as the broker</strong> helps you decouple steps, easily scale containers independently, and leverage Kafka’s persistence and resilience.</p>
+<hr>
+<h2>6. Recommended Architecture:</h2>
+<p>A solid architecture recommendation for your scenario:</p>
+<pre><code class="language-plaintext">Kafka Topic -&gt; [Indexer Pipeline Step A] 
+             -&gt; Kafka Topic -&gt; [Indexer Pipeline Step B] 
+             -&gt; Kafka Topic -&gt; [Indexer Step C] 
+             -&gt; Kafka Topic (indexed docs) -&gt; Solr
+</code></pre>
+<ul>
+<li>Each pipeline step communicates via Kafka for resilience.</li>
+<li>Use <strong>gRPC unary calls (async)</strong> to signal and coordinate smaller internal status or success/failure acknowledgments as needed.</li>
+<li>Kafka’s inherent resilience ensures pipeline durability and simplicity.</li>
+</ul>
+<hr>
+<h2>7. Final Clarification:</h2>
+<ul>
+<li>Using gRPC streaming to achieve <strong>persistent connections</strong> can be ideal in ultra-low-latency scenarios.</li>
+<li>Your scenario (high throughput, batch indexing with Kafka) might not require persistent streaming upfront.</li>
+<li>It’s generally easier to start unary and upgrade to streaming later if needed rather than vice versa.</li>
+</ul>
+<hr>
+<h2>Final Recommended Action (Immediate):</h2>
+<p>✔️ <strong>For immediate clarity and speed</strong>, remove streaming for now and rely on <strong>Kafka buffering + async gRPC calls</strong>:</p>
+<pre><code class="language-proto">rpc forward(PipeStream) returns (PipeStream);
+</code></pre>
+<p>Async unary calls will give you a clean, highly scalable setup from the start.</p>
+<p>✔️ After establishing solid metrics, you can then experiment with gRPC streaming if needed for additional performance.</p>
+<hr>
+<h3>Summary (Recommended Path):</h3>
+
+Stage | Approach | Complexity
+-- | -- | --
+Start Here | Async Unary Calls (No Streaming) | ✅ Simple
+Scale Out | Async Unary + Kubernetes Scaling | ✅ Simple
+If Bottlenecked | Add gRPC Streaming w/ Service Mesh (Istio/Linkerd) | ⚠️ Advanced
+
+
+<hr>
+<h3>Conclusion (Actionable):</h3>
+<ul>
+<li>
+<p>✅ <strong>Initially:</strong><br>
+<strong>Remove streaming</strong>. Keep simple, async, unary RPCs.</p>
+</li>
+<li>
+<p>✅ <strong>Long-term:</strong><br>
+<strong>Evaluate streaming</strong> if overhead or latency demands optimization. Plan on service mesh integration (Istio, Linkerd) for streaming support in Kubernetes.</p>
+</li>
+</ul>
+<p>This approach minimizes initial complexity and maximizes long-term flexibility.</p></body></html>
+
+
 Below is an example of how you might set up a generic Micronaut application that exposes a gRPC service (with a streaming “forward” method) and also uses Kafka for both output‐routing and for receiving messages that are “forwarded” by the same service logic. (In production you’d likely split things into separate files and add more production‐grade error handling, configuration, logging, etc.) 
 
 In this example we assume you have a proto file for your index document (shown below) and a separate proto file that defines the “Pipe” message (which bundles the index document, configuration, and one or more routes) along with the gRPC service definition.
