@@ -1,35 +1,5 @@
 ```java
-package com.example.controller;
-
-import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.databind.JsonSerializer;
-import com.fasterxml.jackson.databind.SerializerProvider;
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
-import io.micronaut.http.MediaType;
-import io.micronaut.http.annotation.*;
-import io.micronaut.openapi.annotation.*;
-import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.media.*;
-import io.swagger.v3.oas.annotations.parameters.*;
-import io.swagger.v3.oas.annotations.responses.*;
-import jakarta.inject.Inject;
-
-import java.io.IOException;
-import java.text.DecimalFormat;
-import java.util.*;
-
-@Controller("/api/embeddings")
-public class EmbeddingController {
-
-    private final EmbeddingService embeddingService;
-
-    @Inject
-    public EmbeddingController(EmbeddingService embeddingService) {
-        this.embeddingService = embeddingService;
-    }
-
-    @Operation(summary = "Get embeddings by JSON POST",
+@Operation(summary = "Get embeddings by JSON POST",
         description = "Submit JSON with either 'texts' (array of strings) or 'text' (single string).")
     @ApiResponse(content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(oneOf = {MultiEmbeddingResponse.class, SingleEmbeddingResponse.class})))
     @Post(consumes = MediaType.APPLICATION_JSON, produces = MediaType.APPLICATION_JSON)
@@ -62,17 +32,20 @@ public class EmbeddingController {
         }
     }
 
+    @Introspected
     public record EmbeddingRequest(
         @JsonProperty("texts") List<String> texts,
         @JsonProperty("text") String text
     ) {}
 
+    @Introspected
     public record MultiEmbeddingResponse(
         @JsonProperty("embeddings")
-        @JsonSerialize(contentUsing = FloatArraySerializer.class)
+        @JsonSerialize(using = FloatArrayListSerializer.class)
         List<float[]> embeddings
     ) {}
 
+    @Introspected
     public record SingleEmbeddingResponse(
         @JsonProperty("embedding")
         @JsonSerialize(using = FloatArraySerializer.class)
@@ -80,7 +53,6 @@ public class EmbeddingController {
     ) {}
 
     public static class FloatArraySerializer extends JsonSerializer<float[]> {
-
         private static final ThreadLocal<DecimalFormat> formatter =
             ThreadLocal.withInitial(() -> {
                 DecimalFormat df = new DecimalFormat("0.0000000000");
@@ -94,6 +66,19 @@ public class EmbeddingController {
             DecimalFormat df = formatter.get();
             for (float value : values) {
                 gen.writeNumber(df.format(value));
+            }
+            gen.writeEndArray();
+        }
+    }
+
+    public static class FloatArrayListSerializer extends JsonSerializer<List<float[]>> {
+        private static final FloatArraySerializer floatArraySerializer = new FloatArraySerializer();
+
+        @Override
+        public void serialize(List<float[]> list, JsonGenerator gen, SerializerProvider serializers) throws IOException {
+            gen.writeStartArray();
+            for (float[] array : list) {
+                floatArraySerializer.serialize(array, gen, serializers);
             }
             gen.writeEndArray();
         }
