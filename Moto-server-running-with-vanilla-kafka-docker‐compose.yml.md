@@ -11,23 +11,19 @@ services:
     environment:
       - MOTO_SERVICE=glue
       - TEST_SERVER_MODE=true
-
-
   kafka:
     image: apache/kafka:3.7.2
     container_name: kafka
     ports:
       - "9092:9092"
+      - "9094:9094"  # Expose a separate port for local clients
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
-      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
-      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,LOCALHOST://localhost:9094
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,LOCALHOST:PLAINTEXT
       KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,LOCALHOST://0.0.0.0:9094
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,LOCALHOST://localhost:9094
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CLUSTER_ID: 'testcontainers'
@@ -48,8 +44,10 @@ services:
     depends_on:
       - kafka
 
+
 volumes:
   kafka-data:
+
 ```
 
 <html><head></head><body><p>You have two options to resolve this issue while keeping both <strong>Kafka UI</strong> and your <strong>Kafka clients</strong> (running on localhost) functional:</p>
