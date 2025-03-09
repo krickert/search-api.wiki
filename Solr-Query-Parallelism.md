@@ -169,3 +169,288 @@ In this outline, `fetchAllDocuments()` orchestrates the parallel partition fetch
 ## 8. Conclusion
 
 By combining these strategies – **mod-hash partitioning**, **cursorMark pagination**, **reactive concurrent clients**, **local shard preference**, and **lean responses with compression** – the Micronaut application will query the Solr collection in parallel chunks and stream out all documents efficiently. This approach avoids the pitfalls of serial or deep offset queries and fully utilizes the SolrCloud’s replica architecture. Each thread works on a distinct subset, queries remain mostly local to the Solr node ([[ Enable Solr preferLocalShards Feature – Lucidworks](https://support.lucidworks.com/hc/en-us/articles/18214080218519--Enable-Solr-preferLocalShards-Feature#:~:text=When%20a%20query%20with%20,and%20improving%20query%20response%20times)](https://support.lucidworks.com/hc/en-us/articles/18214080218519--Enable-Solr-preferLocalShards-Feature#:~:text=When%20a%20query%20with%20,and%20improving%20query%20response%20times)), and the data transfer is optimized to be as small and fast as possible (only required fields, gzip-compressed ([[Deploying SolrCloud across multiple Data Centers (DC): Performance - Abobos Software](https://abobos.com/2015/12/04/deploying-solrcloud-across-multiple-data-centers-dc-performance/#:~:text=The%20SolrJ%20client%20needs%20to,utility%20class%20is%20being%20used)](https://abobos.com/2015/12/04/deploying-solrcloud-across-multiple-data-centers-dc-performance/#:~:text=The%20SolrJ%20client%20needs%20to,utility%20class%20is%20being%20used))). Furthermore, the built-in error handling and retry logic ensure that if any thread encounters an issue, it can recover or fail gracefully without stopping the entire data fetch. The end result is a **high-throughput Solr querying service** that maximizes parallelism while maintaining efficiency and reliability.
+
+
+
+
+
+===================
+
+### **Updated Implementation:**
+This revision ensures **only one job can run at a time**, and **each thread's progress is tracked individually**. It also integrates with **Micronaut's management health checks** without marking the service as `DOWN` when a Solr crawl is running.
+
+---
+
+### **🔹 Changes from Previous Version**
+1. **Single Job Execution:**
+   - A job cannot start if one is already running.
+   - New requests will return a "JOB_ALREADY_RUNNING" response.
+   
+2. **Per-Thread Status Tracking:**
+   - Each thread's progress is recorded separately.
+   - The `/status` endpoint returns details for all running threads.
+
+3. **Micronaut Health Check Integration:**
+   - Health status reports the job's progress.
+   - The service remains `UP` regardless of the crawl status.
+
+---
+
+## **1️⃣ Fire-and-Forget Controller (with Job Locking)**
+```java
+import io.micronaut.http.annotation.*;
+import io.micronaut.scheduling.TaskExecutors;
+import io.micronaut.scheduling.annotation.ExecuteOn;
+import jakarta.inject.Inject;
+import reactor.core.publisher.Mono;
+
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+@Controller("/solr")
+public class SolrController {
+
+    private final SolrQueryService solrQueryService;
+    private final ConcurrentHashMap<Integer, SolrThreadStatus> threadStatusMap = new ConcurrentHashMap<>();
+    private final AtomicBoolean jobRunning = new AtomicBoolean(false);
+
+    @Inject
+    public SolrController(SolrQueryService solrQueryService) {
+        this.solrQueryService = solrQueryService;
+    }
+
+    @Post("/start")
+    @ExecuteOn(TaskExecutors.IO)
+    public Mono<String> startSolrProcessing() {
+        if (!jobRunning.compareAndSet(false, true)) {
+            return Mono.just("JOB_ALREADY_RUNNING");
+        }
+
+        String jobId = UUID.randomUUID().toString();
+        solrQueryService.fetchAllDocuments(jobId, threadStatusMap, () -> jobRunning.set(false)).subscribe();
+        return Mono.just("JOB_STARTED: " + jobId);
+    }
+
+    @Get("/status")
+    public Mono<ConcurrentHashMap<Integer, SolrThreadStatus>> getStatus() {
+        return Mono.just(threadStatusMap);
+    }
+}
+```
+
+---
+
+## **2️⃣ Solr Query Service (Parallel Execution + Thread Tracking)**
+```java
+import io.micronaut.http.client.annotation.Client;
+import io.micronaut.http.client.RxHttpClient;
+import io.micronaut.http.uri.UriBuilder;
+import io.micronaut.context.annotation.Value;
+import jakarta.inject.Singleton;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+import java.net.URI;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+
+@Singleton
+public class SolrQueryService {
+
+    private final RxHttpClient httpClient;
+    private final int numThreads;
+    
+    @Inject
+    public SolrQueryService(@Client("${solr.base-url}") RxHttpClient httpClient,
+                            @Value("${solr.numThreads}") int numThreads) {
+        this.httpClient = httpClient;
+        this.numThreads = numThreads;
+    }
+
+    public Mono<Void> fetchAllDocuments(String jobId, 
+                                        ConcurrentHashMap<Integer, SolrThreadStatus> threadStatusMap,
+                                        Consumer<Void> onComplete) {
+        threadStatusMap.clear(); // Reset per-thread status
+        
+        return Flux.range(0, numThreads)
+                   .flatMap(partition -> fetchPartition(jobId, partition, threadStatusMap))
+                   .doFinally(signalType -> onComplete.accept(null))
+                   .then();
+    }
+
+    private Flux<Void> fetchPartition(String jobId, int partition, 
+                                      ConcurrentHashMap<Integer, SolrThreadStatus> threadStatusMap) {
+        threadStatusMap.put(partition, new SolrThreadStatus(partition));
+
+        return Flux.generate(() -> "*", (cursorMark, sink) -> {
+            URI uri = UriBuilder.of("/select")
+                                .queryParam("q", "*:*")
+                                .queryParam("fq", "{!frange l=" + partition + " u=" + partition + "}mod(hash(md5_hash_field)," + numThreads + ")")
+                                .queryParam("rows", 1000)
+                                .queryParam("cursorMark", cursorMark)
+                                .queryParam("fl", "id,title,summary")
+                                .queryParam("preferLocalShards", "true")
+                                .build();
+            
+            httpClient.retrieve(uri, String.class)
+                      .subscribe(responseJson -> {
+                          SolrResponse solrResp = parseResponse(responseJson);
+                          int fetchedDocs = solrResp.getDocuments().size();
+                          String nextCursorMark = solrResp.getNextCursorMark();
+
+                          threadStatusMap.computeIfPresent(partition, (id, status) -> status.updateProgress(fetchedDocs));
+
+                          if (nextCursorMark == null || nextCursorMark.isEmpty() || nextCursorMark.equals(cursorMark)) {
+                              sink.complete();
+                          } else {
+                              sink.next(nextCursorMark);
+                          }
+                      }, sink::error);
+            return cursorMark;
+        });
+    }
+
+    private SolrResponse parseResponse(String json) {
+        return new SolrResponse(List.of(), ""); // Implement JSON parsing
+    }
+}
+```
+
+---
+
+## **3️⃣ Solr Thread Status Tracking**
+```java
+import java.util.concurrent.atomic.AtomicInteger;
+
+public class SolrThreadStatus {
+    private final int threadId;
+    private String status;
+    private final AtomicInteger documentsProcessed;
+
+    public SolrThreadStatus(int threadId) {
+        this.threadId = threadId;
+        this.status = "RUNNING";
+        this.documentsProcessed = new AtomicInteger(0);
+    }
+
+    public SolrThreadStatus updateProgress(int count) {
+        this.documentsProcessed.addAndGet(count);
+        return this;
+    }
+
+    public int getThreadId() {
+        return threadId;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public int getDocumentsProcessed() {
+        return documentsProcessed.get();
+    }
+}
+```
+
+---
+
+## **4️⃣ Micronaut Health Check Integration**
+Micronaut’s health endpoint reports job progress without marking the service as `DOWN`.
+
+```java
+import io.micronaut.health.HealthCheckResponse;
+import io.micronaut.health.HealthIndicator;
+import io.micronaut.health.annotation.Health;
+import jakarta.inject.Singleton;
+
+import java.util.concurrent.ConcurrentHashMap;
+
+@Singleton
+@Health
+public class SolrHealthIndicator implements HealthIndicator {
+
+    private final ConcurrentHashMap<Integer, SolrThreadStatus> threadStatusMap;
+    
+    public SolrHealthIndicator(SolrController controller) {
+        this.threadStatusMap = controller.getThreadStatusMap();
+    }
+
+    @Override
+    public HealthCheckResponse getResult() {
+        HealthCheckResponse.Builder builder = HealthCheckResponse.builder("solr-crawl").up();
+        
+        threadStatusMap.forEach((threadId, status) ->
+            builder.details("Thread-" + threadId, "Processed: " + status.getDocumentsProcessed() + " docs")
+        );
+
+        return builder.build();
+    }
+}
+```
+
+---
+
+### **🔥 How It Works**
+1. **Only One Job at a Time**
+   - If a job is running, new requests return `JOB_ALREADY_RUNNING`.
+   - Job completes automatically when all partitions are processed.
+
+2. **Each Thread's Status is Tracked**
+   - `GET /solr/status` returns each thread's progress.
+
+3. **Health Check Shows Progress**
+   - `GET /health` reports the Solr job’s status **without marking the service as DOWN**.
+
+---
+
+### **🚀 Example Flow**
+#### ✅ **Start a Solr Job**
+```shell
+curl -X POST http://localhost:8080/solr/start
+```
+_Response:_ `"JOB_STARTED: 12345-abcdef"`
+
+---
+
+#### 🔎 **Check Solr Job Status**
+```shell
+curl -X GET http://localhost:8080/solr/status
+```
+_Response:_
+```json
+{
+    "0": { "threadId": 0, "status": "RUNNING", "documentsProcessed": 5000 },
+    "1": { "threadId": 1, "status": "RUNNING", "documentsProcessed": 7000 },
+    "2": { "threadId": 2, "status": "RUNNING", "documentsProcessed": 3200 }
+}
+```
+
+---
+
+#### 📡 **Check Health**
+```shell
+curl -X GET http://localhost:8080/health
+```
+_Response:_
+```json
+{
+    "name": "solr-crawl",
+    "status": "UP",
+    "details": {
+        "Thread-0": "Processed: 5000 docs",
+        "Thread-1": "Processed: 7000 docs",
+        "Thread-2": "Processed: 3200 docs"
+    }
+}
+```
+
+---
+
+### **🎯 Benefits**
+✅ **Fire-and-forget job execution**  
+✅ **Only one job can run at a time**  
+✅ **Each thread has its own progress tracking**  
+✅ **Health check integrates cleanly with Micronaut**  
+
+Would you like any logging improvements or retries added? 🚀
