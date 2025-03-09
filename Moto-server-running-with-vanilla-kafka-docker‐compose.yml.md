@@ -34,17 +34,14 @@ services:
     volumes:
       - kafka-data:/var/lib/kafka/data
   
-  cruise-control:
-    image: linkedin/cruise-control:latest
-    container_name: cruise-control
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: kafka-ui
     ports:
-      - "9090:9090"
+      - "8080:8080"
     environment:
-      - BOOTSTRAP_SERVERS=kafka:9092
-      - ZOOKEEPER_CONNECT=
-      - METRIC_REPORTER_TOPIC=__CruiseControlMetrics
-      - JMX_PORT=9999
-      - JMX_HOST=kafka
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
     depends_on:
       - kafka
 
