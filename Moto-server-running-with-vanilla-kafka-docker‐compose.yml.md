@@ -26,12 +26,27 @@ services:
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CLUSTER_ID: 'testcontainers'
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
     volumes:
       - kafka-data:/var/lib/kafka/data
+  
+  cruise-control:
+    image: linkedin/cruise-control:latest
+    container_name: cruise-control
+    ports:
+      - "9090:9090"
+    environment:
+      - BOOTSTRAP_SERVERS=kafka:9092
+      - ZOOKEEPER_CONNECT=
+      - METRIC_REPORTER_TOPIC=__CruiseControlMetrics
+      - JMX_PORT=9999
+      - JMX_HOST=kafka
+    depends_on:
+      - kafka
 
 volumes:
   kafka-data:
