@@ -1,3 +1,316 @@
+```properties
+#Sun Mar 09 13:27:54 EDT 2025
+micronaut.application.name=core
+micronaut.router.static-resources.swagger-ui.mapping=/swagger-ui/**
+micronaut.router.static-resources.swagger-ui.paths=classpath\:META-INF/swagger/views/swagger-ui
+micronaut.router.static-resources.swagger.mapping=/swagger/**
+micronaut.router.static-resources.swagger.paths=classpath\:META-INF/swagger
+micronaut.server.port=8081
+
+# ==============================
+# TIKA SERVICE (ENTRY POINT)
+# ==============================
+pipeline.service.tika.grpc-endpoint=localhost:50405
+pipeline.service.tika.kafka-publish-topics=tika-documents
+# ==============================
+# SOLR TO KAFKA (ENTRY POINT)
+# ==============================
+pipeline.service.solr-to-kafka.grpc-endpoint=localhost:50404
+pipeline.service.solr-to-kafka.kafka-publish-topics=solr-documents
+# ==============================
+# CHUNKER SERVICE
+# ==============================
+pipeline.service.chunker.grpc-endpoint=localhost:50402
+pipeline.service.chunker.kafka-listen-topics=solr-documents,tika-documents
+pipeline.service.chunker.grpc-forward-to=embedder
+# ==============================
+# EMBEDDER SERVICE
+# ==============================
+pipeline.service.embedder.grpc-endpoint=localhost:50401
+pipeline.service.embedder.kafka-listen-topics=chunker
+pipeline.service.embedder.kafka-publish-topics=enhanced-documents
+# ==============================
+# SOLR INDEXER (FINAL STEP)
+# ==============================
+pipeline.service.solr-indexer.grpc-endpoint=localhost:50403
+pipeline.service.solr-indexer.kafka-listen-topics=enhanced-documents
+```
+
+```properties
+#Sun Mar 09 13:27:54 EDT 2025
+endpoints.all.enabled=true
+endpoints.all.sensitive=false
+endpoints.health.details-visible=ANONYMOUS
+endpoints.loggers.write-sensitive=false
+```
+
+```proto
+syntax = "proto3";
+package com.krickert.search.pipeline;
+option java_multiple_files = true;
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/empty.proto";
+
+message PipeDoc {
+  string id = 1;
+  string title = 2;
+  string body = 3;
+  repeated string keywords = 4;
+  string document_type = 5;
+  string revision_id = 6;
+  google.protobuf.Timestamp creation_date = 7;
+  google.protobuf.Timestamp last_modified = 8;
+  google.protobuf.Struct custom_data = 9;
+  optional SemanticData semantic_data = 10;
+}
+
+message SemanticData {
+  map<string, SemanticDocument> chunkData = 8;
+}
+
+message SemanticDocument {
+  repeated SemanticChunk chunks = 1;
+  string parent_id = 2;
+  map<string,string> metadata = 3;
+}
+
+message SemanticChunk {
+  string chunk_id = 1;
+  int64 chunk_number = 2;
+  string chunk = 3;
+  repeated float embeddings = 4;
+}
+
+message Route {
+  RouteType routeType = 1;
+}
+
+enum RouteType {
+  UNKNOWN = 0;
+  NULL_TERMINATION = 2;
+  KAFKA = 3;
+  GRPC = 4;
+}
+
+message PipeRequest {
+  PipeDoc doc = 1;
+  map<string, string> config = 2;
+  repeated Route destinations = 3;
+}
+
+message OutputResponse {
+  bool success = 1;
+  oneof reply {
+    PipeDoc outputDoc = 2;
+    ErrorData errorData = 3;
+  }
+}
+
+message ErrorData {
+  string errorMessage = 2;
+  repeated Route failedRoutes = 3;
+  optional PipeRequest errorRequest = 4;
+}
+
+message PipeResponse {
+  bool success = 1;
+  optional ErrorData errorDate = 2;
+}
+
+message PipeStream {
+  PipeRequest request = 1;
+  repeated PipeResponse pipeReplies = 2;
+  repeated string streamLogs = 3;
+}
+
+service PipelineService {
+  rpc forward(PipeStream) returns (google.protobuf.Empty);
+  rpc getOutput(PipeRequest) returns (PipeResponse);
+}
+```
+
+```java
+package com.krickert.search.pipeline.config;
+
+import io.micronaut.context.annotation.ConfigurationProperties;
+import jakarta.inject.Singleton;
+import lombok.Data;
+import lombok.Getter;
+
+import java.util.List;
+import java.util.Map;
+
+@Data
+@Singleton
+@ConfigurationProperties("pipeline")
+public class PipelineConfig {
+
+    private final Map<String, ServiceConfiguration> service;
+
+    public PipelineConfig(Map<String, ServiceConfiguration> service) {
+        this.service = service;
+    }
+
+    public ServiceConfiguration getRouteForService(String serviceName) {
+        return service.get(serviceName);
+    }
+
+    public String getServiceGrpcEndpoint(String serviceName) {
+        return getRouteForService(serviceName).getGrpcEndpoint();
+    }
+    public List<String> getServiceKafkaListenTopics(String serviceName) {
+        return getRouteForService(serviceName).getKafkaListenTopics();
+    }
+    public List<String> getServiceKafkaPublishTopics(String serviceName) {
+        return getRouteForService(serviceName).getKafkaPublishTopics();
+    }
+
+    public List<String> getServiceGrpcForwardTo(String serviceName) {
+        return getRouteForService(serviceName).getGrpcForwardTo();
+    }
+}
+```
+
+```java
+package com.krickert.search.pipeline.config;
+
+import io.micronaut.context.annotation.EachProperty;
+import io.micronaut.context.annotation.Parameter;
+import jakarta.inject.Singleton;
+import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
+
+import java.util.List;
+
+@Data
+@EachProperty("pipeline.service")
+@Singleton
+public class ServiceConfiguration {
+
+    private final String name;
+    private String grpcEndpoint;
+    private List<String> kafkaListenTopics;
+    private List<String> kafkaPublishTopics;
+    private List<String> grpcForwardTo;
+
+    public ServiceConfiguration(@Parameter String name) {
+        this.name = name;
+    }
+}
+```
+
+```java
+package com.krickert.search.pipeline;
+
+import io.micronaut.configuration.kafka.annotation.KafkaClient;
+import io.micronaut.context.annotation.Value;
+import io.micronaut.grpc.annotation.GrpcService;
+import io.micronaut.http.annotation.Controller;
+import io.micronaut.messaging.annotation.Topic;
+import io.reactivex.Single;
+import jakarta.inject.Inject;
+import lombok.extern.slf4j.Slf4j;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.Flux;
+import com.krickert.search.model.pipe.*;
+
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+@Slf4j
+@GrpcService
+public abstract class AbstractPipelineService extends PipelineServiceGrpc.PipelineServiceImplBase {
+
+    @Inject private KafkaProducer kafkaProducer;
+    @Inject private GrpcForwarder grpcForwarder;
+    @Inject private PipelineConfig pipelineConfig;
+
+    @Value("${pipeline.service.name}")
+    private String serviceName; // Inject the service name for self-registration
+
+    private static final Map<String, RouteConfig> routeRegistry = new ConcurrentHashMap<>();
+
+    public AbstractPipelineService() {
+        log.info("Initializing pipeline service: {}", serviceName);
+    }
+
+    /**
+     * The only method users need to implement to process documents.
+     */
+    protected abstract PipeDoc processPipe(PipeDoc doc);
+
+    @Override
+    public void forward(PipeStream request, io.grpc.stub.StreamObserver<com.google.protobuf.Empty> responseObserver) {
+        log.info("Received request for forward processing, processing {} documents", request.getRequestCount());
+
+        Flux.fromIterable(request.getPipeRepliesList())
+            .flatMap(reply -> {
+                PipeDoc enhancedDoc;
+                try {
+                    enhancedDoc = processPipe(reply.getRequest().getDoc());
+                } catch (Exception e) {
+                    log.error("Processing failed: {}", e.getMessage(), e);
+                    return handleError(reply.getRequest(), e.getMessage());
+                }
+                return sendToDestinations(reply.getRequest(), enhancedDoc);
+            })
+            .doOnTerminate(() -> responseObserver.onNext(com.google.protobuf.Empty.getDefaultInstance()))
+            .subscribe();
+    }
+
+    private Mono<PipeStream> sendToDestinations(PipeRequest originalRequest, PipeDoc updatedDoc) {
+        RouteConfig routes = pipelineConfig.getRouteForService(serviceName);
+
+        if (routes == null) {
+            log.error("No configured routes found for service: {}", serviceName);
+            return Mono.empty();
+        }
+
+        log.info("Routing document {} to destinations", updatedDoc.getId());
+
+        // Send to Kafka
+        routes.getKafkaTopics().forEach(topic -> kafkaProducer.send(topic, updatedDoc));
+
+        // Send to gRPC destinations
+        routes.getGrpcEndpoints().forEach(endpoint -> grpcForwarder.send(endpoint, updatedDoc));
+
+        return Mono.just(PipeStream.newBuilder()
+                .addPipeReplies(PipeResponse.newBuilder().setSuccess(true).build())
+                .build());
+    }
+
+    private Mono<PipeStream> handleError(PipeRequest request, String errorMessage) {
+        RouteConfig routes = pipelineConfig.getRouteForService(serviceName);
+
+        ErrorData errorData = ErrorData.newBuilder()
+                .setErrorMessage(errorMessage)
+                .addAllFailedRoutes(request.getDestinationsList())
+                .setErrorRequest(request)
+                .build();
+
+        PipeResponse errorResponse = PipeResponse.newBuilder()
+                .setSuccess(false)
+                .setErrorDate(errorData)
+                .build();
+
+        log.error("Routing error to failure queue");
+        routes.getKafkaFailureTopics().forEach(topic -> kafkaProducer.send(topic, request.getDoc()));
+
+        return Mono.just(PipeStream.newBuilder()
+                .addPipeReplies(errorResponse)
+                .build());
+    }
+}
+```
+
+
+
+
+
 <html><head></head><body><p>Having each pipeline step run behind a load-balanced set of containers (like on Kubernetes/ECS/EKS) with multiple instances per step is common and quite effective.</p>
 <p>Given you're deploying this in AWS (or eventually Azure) using load-balanced containers, here’s how to approach this clearly and efficiently:</p>
 <hr>
