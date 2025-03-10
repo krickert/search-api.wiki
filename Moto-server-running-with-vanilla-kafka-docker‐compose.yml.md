@@ -1,5 +1,4 @@
 ```yaml
-version: '3.8'
 
 services:
   moto-glue:
@@ -44,9 +43,35 @@ services:
     depends_on:
       - kafka
 
+  zookeeper:
+    image: zookeeper:3.9
+    ports:
+      - "2181:2181"
+    volumes:
+      - zk-data:/data
+      - zk-datalog:/datalog
+
+  solr:
+    image: solr:9.8
+    depends_on:
+      - zookeeper
+    ports:
+      - "8983:8983"
+    environment:
+      - ZK_HOST=zookeeper:2181
+      - SOLR_PID_DIR=/var/solr
+      - SOLR_HOME=/var/solr/data
+    volumes:
+      - solr-data:/var/solr/data
+      - solr-var:/var/solr
+    command: [ "solr-precreate", "dummy-collection", "/opt/solr/server/solr/mycores" ]
 
 volumes:
   kafka-data:
+  zk-data:
+  zk-datalog:
+  solr-data:
+  solr-var:
 
 ```
 
