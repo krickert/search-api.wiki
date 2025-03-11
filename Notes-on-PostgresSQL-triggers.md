@@ -214,5 +214,3 @@ You should see:
 
 ### **Conclusion**
 This setup ensures that any updates to the `documents` table trigger notifications via **REST, gRPC, and Kafka**. PostgreSQL's `pg_notify` efficiently pushes messages, and the listener script dispatches them to various services.
-
-Would you like me to adapt this for a specific architecture or framework you're using? 🚀
