@@ -112,3 +112,69 @@ public class JsonToSolrDocument {
   The flattened map is iterated, and each key/value pair is added to a `SolrInputDocument` via its `addField()` method.
 
 This approach lets you take arbitrarily nested JSON (including maps that contain lists of maps) and convert it into a flat document suitable for Solr indexing.
+
+
+
+
+
+```java 
+import com.google.gson.Gson;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.protobuf.util.JsonFormat;
+import java.util.*;
+
+public class ProtoToSolrConverter {
+    private static final Gson GSON = new Gson();
+
+    public static Map<String, Object> convertProtobufToSolr(com.example.MyProtoMessage protoMessage) throws Exception {
+        // Convert Protobuf to JSON
+        String jsonString = JsonFormat.printer()
+                .omittingInsignificantWhitespace() // Compact JSON
+                .preservingProtoFieldNames(false) // Use camelCase field names
+                .print(protoMessage);
+
+        // Parse JSON into a Map
+        JsonElement jsonElement = JsonParser.parseString(jsonString);
+        JsonObject jsonObject = jsonElement.getAsJsonObject();
+        Map<String, Object> solrDoc = GSON.fromJson(jsonObject, Map.class);
+
+        // Process fields that contain List<Map<String, Object>> to be Solr-compatible
+        for (String key : new HashSet<>(solrDoc.keySet())) {
+            Object value = solrDoc.get(key);
+
+            // If field is a List of Maps, convert each map into a JSON string
+            if (value instanceof List) {
+                List<?> list = (List<?>) value;
+                if (!list.isEmpty() && list.get(0) instanceof Map) {
+                    List<String> jsonList = new ArrayList<>();
+                    for (Object mapObj : list) {
+                        jsonList.add(GSON.toJson(mapObj)); // Convert map to JSON string
+                    }
+                    solrDoc.put(key, jsonList);
+                }
+            }
+        }
+
+        return solrDoc;
+    }
+
+    public static void main(String[] args) throws Exception {
+        // Example Protobuf object
+        com.example.MyProtoMessage protoMessage = com.example.MyProtoMessage.newBuilder()
+                .setId("123")
+                .setName("Test Document")
+                .addDetails(com.example.MyProtoMessage.Detail.newBuilder()
+                        .putAttributes("key1", "value1")
+                        .putAttributes("key2", "value2"))
+                .addDetails(com.example.MyProtoMessage.Detail.newBuilder()
+                        .putAttributes("keyA", "valueA"))
+                .build();
+
+        // Convert and print Solr document
+        Map<String, Object> solrDoc = convertProtobufToSolr(protoMessage);
+        System.out.println(GSON.toJson(solrDoc));
+    }
+}
+```
