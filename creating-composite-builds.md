@@ -1,3 +1,5 @@
+```bash
+
 #!/bin/bash
 # This script clones production and test repositories and generates a composite build
 # configuration using Gradle's Kotlin DSL.
@@ -81,3 +83,4 @@ for repo in "${test_repos[@]}"; do
 done
 
 echo "Composite build setup complete. Generated $settings_file."
+```
