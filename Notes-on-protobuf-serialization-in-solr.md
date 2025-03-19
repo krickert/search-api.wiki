@@ -1,4 +1,189 @@
-Thanks for the clarifications! I will research the best approach for implementing a Solr extension that supports Protobuf serialization and deserialization, ensuring full fidelity reconstruction while enabling efficient querying. I will also explore strategies for handling well-known Protobuf types, schema evolution, and fallback mechanisms for unsupported types. I will get back to you with findings and implementation suggestions.
+Here's how to integrate specialized logic for handling `google.protobuf.Struct` in your existing serializer (`ProtobufSolrSerializer`) to robustly handle dynamic fields, nested structures, and lists:
+
+### Improved `flattenFields` method with special Struct handling:
+
+Modify the `flattenFields` method inside your existing serializer as follows:
+
+### Complete Implementation:
+```java
+package com.krickert.search.solr.protobuf;
+
+import com.google.protobuf.*;
+import org.apache.solr.common.SolrInputDocument;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
+public class ProtobufSolrSerializer {
+
+    private static final String FIELD_DELIMITER = "__";
+
+    public SolrInputDocument serialize(Message message, String typeName) {
+        SolrInputDocument doc = new SolrInputDocument();
+
+        flattenFields("", message, doc);
+
+        doc.addField("proto_type_s", typeName);
+        doc.addField("proto_blob", message.toByteArray());
+
+        return doc;
+    }
+
+    private void flattenFields(String prefix, Message message, SolrInputDocument doc) {
+        if (message instanceof Struct) {
+            handleStruct(prefix, (Struct) message, doc);
+            return;
+        }
+
+        for (Map.Entry<Descriptors.FieldDescriptor, Object> fieldEntry : message.getAllFields().entrySet()) {
+            Descriptors.FieldDescriptor field = fieldEntry.getKey();
+            Object value = fieldEntry.getValue();
+            
+            String fieldName = prefix.isEmpty() ? field.getName() : prefix + FIELD_DELIMITER + field.getName();
+
+            if (field.isRepeated()) {
+                List<?> values = (List<?>) value;
+                for (Object val : values) {
+                    handleFieldValue(fieldName, val, doc);
+                }
+            } else {
+                handleFieldValue(fieldName, value, doc);
+            }
+        }
+    }
+
+    private void handleFieldValue(String fieldName, Object value, SolrInputDocument doc) {
+        if (value instanceof Struct) {
+            handleStruct(fieldName, (Struct) value, doc);
+        } else if (value instanceof Value) {
+            handleStructValue(fieldName, (Value) value, doc);
+        } else if (value instanceof ListValue) {
+            handleListValue(fieldName, (ListValue) value, doc);
+        } else if (value instanceof Timestamp) {
+            Timestamp ts = (Timestamp) value;
+            Instant instant = Instant.ofEpochSecond(ts.getSeconds(), ts.getNanos());
+            doc.addField(fieldName + "_dt", instant.toString());
+        } else if (value instanceof Message) {
+            flattenFields(fieldName, (Message) value, doc);
+        } else {
+            addPrimitiveField(fieldName, value, doc);
+        }
+    }
+
+    private void handleStruct(String prefix, Struct struct, SolrInputDocument doc) {
+        struct.getFieldsMap().forEach((key, val) -> {
+            String fieldName = prefix.isEmpty() ? key : prefix + FIELD_DELIMITER + key;
+            handleStructValue(fieldName, val, doc);
+        });
+    }
+
+    private void handleStructValue(String fieldName, Value value, SolrInputDocument doc) {
+        switch (value.getKindCase()) {
+            case NULL_VALUE:
+                doc.addField(fieldName + "_s", null);
+                break;
+            case NUMBER_VALUE:
+                doc.addField(fieldName + "_d", value.getNumberValue());
+                break;
+            case STRING_VALUE:
+                doc.addField(fieldName + "_s", value.getStringValue());
+                break;
+            case BOOL_VALUE:
+                doc.addField(fieldName + "_b", value.getBoolValue());
+                break;
+            case STRUCT_VALUE:
+                handleStruct(fieldName, value.getStructValue(), doc);
+                break;
+            case LIST_VALUE:
+                handleListValue(fieldName, value.getListValue(), doc);
+                break;
+            default:
+                doc.addField(fieldName + "_s", value.toString());
+                break;
+        }
+    }
+
+    private void handleListValue(String fieldName, ListValue listValue, SolrInputDocument doc) {
+        List<Value> values = listValue.getValuesList();
+        for (Value val : values) {
+            handleStructValue(fieldName, val, doc); // Multiple values stored under same field as multi-valued
+        }
+    }
+
+    private void addPrimitiveField(String fieldName, Object value, SolrInputDocument doc) {
+        if (value instanceof String) {
+            doc.addField(fieldName + "_s", value);
+        } else if (value instanceof Integer) {
+            doc.addField(fieldName + "_i", value);
+        } else if (value instanceof Long) {
+            doc.addField(fieldName + "_l", value);
+        } else if (value instanceof Float) {
+            doc.addField(fieldName + "_f", value);
+        } else if (value instanceof Double) {
+            doc.addField(fieldName + "_d", value);
+        } else if (value instanceof Boolean) {
+            doc.addField(fieldName + "_b", value);
+        } else if (value instanceof Enum<?>) {
+            doc.addField(fieldName + "_s", ((Enum<?>) value).name());
+        } else {
+            doc.addField(fieldName + "_s", value.toString());
+        }
+    }
+}
+```
+
+### Explanation of Struct-specific Enhancements:
+
+- **`handleStruct`**:  
+  Recursively flattens the fields in a `Struct` into Solr fields, using dynamic field names (`key`) with nested prefixes.
+
+- **`handleStructValue`**:  
+  Properly handles `Value` type, which can be one of several types (null, number, string, boolean, struct, or list).
+
+- **`handleListValue`**:  
+  Supports lists of mixed types, adding multiple values to the same Solr field (multi-valued fields). Each list element is recursively processed, ensuring robust parsing of deeply nested data.
+
+- **Dynamic Fields in Solr schema**:  
+  Use dynamic fields defined earlier (such as `_s`, `_d`, `_b`, etc.) to allow proper indexing without manual schema updates.
+
+### Example JSON Representation in Solr after Flattening a `Struct`:
+
+Suppose your original Protobuf contained a field called `userDetails` of type `Struct`:
+
+```json
+"userDetails__name_s": "John Doe",
+"userDetails__age_d": 42,
+"userDetails__preferences__colors_s": ["red", "green"],
+"userDetails__preferences__notifications__email_b": true,
+"userDetails__preferences__notifications__sms_b": false
+```
+
+With this serializer, all nested keys and lists are correctly expanded and indexed with appropriate field suffixes (`_s`, `_d`, `_b`, etc.).
+
+---
+
+### Deserialization (for completeness):
+
+Since `Struct` type information is dynamic, upon deserialization from the raw `proto_blob` you can simply use Protobuf’s built-in parsing:
+
+```java
+Struct struct = Struct.parseFrom(protoBlob);
+```
+
+This approach simplifies deserialization considerably, leveraging Protobuf's built-in type handling. The key part of the complexity (flattening and indexing) is at serialization.
+
+---
+
+### Key benefits of this solution:
+
+- **Complete type coverage**: all `Struct` nested types and lists handled properly.
+- **Dynamic fields**: new fields auto-accepted in Solr without schema changes.
+- **Lossless**: raw Protobuf bytes stored for exact reconstruction.
+
+This implementation robustly handles the complexities introduced by the dynamic `Struct` and related Protobuf types.
+
+
 
 # Solr Extension for Protobuf: Full Fidelity and Searchable Fields
 
