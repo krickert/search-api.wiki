@@ -205,24 +205,12 @@ This setup allows you to give new developers a single command that retrieves the
 
 
 ### 6. Creating a multi-project build
-
 ```kotlin
-```kotlin
-import org.gradle.api.tasks.Exec
-import org.gradle.process.ExecOperations
-import org.gradle.api.services.BuildService
-import org.gradle.api.services.BuildServiceParameters
-import org.gradle.api.services.BuildServiceRegistry
 import org.gradle.api.DefaultTask
 import org.gradle.api.tasks.TaskAction
+import org.gradle.process.ExecOperations
+import org.gradle.kotlin.dsl.getByType
 import javax.inject.Inject
-
-abstract class ExecService : BuildService<BuildServiceParameters.None>, AutoCloseable {
-    @Inject
-    abstract fun getExecOperations(): ExecOperations
-
-    override fun close() {}
-}
 
 val subprojectDirs = listOf(
     "./projects/project1",
@@ -247,46 +235,47 @@ fun runGradleCommand(execOps: ExecOperations, dir: String, vararg commands: Stri
     }
 }
 
-val execServiceProvider = gradle.sharedServices.registerIfAbsent("execService", ExecService::class.java) {}
+fun registerMultiProjectTask(
+    name: String,
+    group: String,
+    description: String,
+    dirs: List<String>,
+    commandFor: (String) -> List<String>
+) {
+    tasks.register(name) {
+        this.group = group
+        this.description = description
 
-abstract class MultiProjectExecTask : DefaultTask() {
-    @get:Inject
-    abstract val execOperations: ExecOperations
-
-    abstract fun dirs(): List<String>
-    abstract fun commandFor(dir: String): List<String>
-
-    @TaskAction
-    fun executeAll() {
-        dirs().forEach { dir ->
-            val commands = commandFor(dir)
-            runGradleCommand(execOperations, dir, *commands.toTypedArray())
+        doLast {
+            val execOps = project.extensions.getByType<ExecOperations>()
+            dirs.forEach { dir ->
+                runGradleCommand(execOps, dir, *commandFor(dir).toTypedArray())
+            }
         }
     }
 }
 
-tasks.register("allDocker", MultiProjectExecTask::class.java) {
-    group = "dockerBuild"
-    description = "Create all the docker images"
+registerMultiProjectTask(
+    name = "allDocker",
+    group = "dockerBuild",
+    description = "Create all the docker images",
+    dirs = dockerSubprojectDirs,
+    commandFor = { listOf("clean", "publishToMavenLocal", "-x", "test") }
+)
 
-    setProperty("dirs", dockerSubprojectDirs)
-    setProperty("commandFor") { dir: String -> listOf("clean", "publishToMavenLocal", "-x", "test") }
-}
+registerMultiProjectTask(
+    name = "cleanAndTestAll",
+    group = "verification",
+    description = "Clean and run tests for all projects",
+    dirs = subprojectDirs,
+    commandFor = { listOf("clean", "test") }
+)
 
-tasks.register("cleanAndTestAll", MultiProjectExecTask::class.java) {
-    group = "verification"
-    description = "Clean and run tests for all projects"
-
-    setProperty("dirs", subprojectDirs)
-    setProperty("commandFor") { dir: String -> listOf("clean", "test") }
-}
-
-tasks.register("buildAndPublishAll", MultiProjectExecTask::class.java) {
-    group = "build"
-    description = "Build all projects without tests and publish to Maven local"
-
-    setProperty("dirs", subprojectDirs)
-    setProperty("commandFor") { dir: String -> listOf("clean", "build", "publishToMavenLocal", "-x", "test") }
-}
+registerMultiProjectTask(
+    name = "buildAndPublishAll",
+    group = "build",
+    description = "Build all projects without tests and publish to Maven local",
+    dirs = subprojectDirs,
+    commandFor = { listOf("clean", "build", "publishToMavenLocal", "-x", "test") }
+)
 ```
-
