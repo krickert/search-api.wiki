@@ -206,15 +206,16 @@ This setup allows you to give new developers a single command that retrieves the
 
 ### 6. Creating a multi-project build
 ```kotlin
-
-import org.gradle.api.DefaultTask
-import org.gradle.api.model.ObjectFactory
+import org.gradle.api.services.BuildService
+import org.gradle.api.services.BuildServiceParameters
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.TaskAction
+import org.gradle.api.DefaultTask
 import org.gradle.process.ExecOperations
 import javax.inject.Inject
 
+// Project lists
 val allProjects = listOf(
     "./projects/project1",
     "./projects/project2",
@@ -227,8 +228,24 @@ val dockerProjects = listOf(
     "./projects/project4",
 )
 
+// Build service for ExecOperations
+abstract class ExecService @Inject constructor(
+    private val execOps: ExecOperations
+) : BuildService<BuildServiceParameters.None> {
+    fun runCommand(dir: String, args: List<String>) {
+        val isWindows = System.getProperty("os.name").lowercase().contains("windows")
+        val gradleCommand = if (isWindows) "./gradlew.bat" else "./gradlew"
 
-// --- Shared task configuration function ---
+        execOps.exec {
+            workingDir = File(dir)
+            commandLine(listOf(gradleCommand) + args)
+        }
+    }
+}
+
+val execService = gradle.sharedServices.registerIfAbsent("execService", ExecService::class.java) {}
+
+// Reusable task registration
 fun registerMultiProjectTask(
     name: String,
     group: String,
@@ -241,23 +258,17 @@ fun registerMultiProjectTask(
         this.description = description
 
         doLast {
-            val execOps = project.objects.newInstance(ExecOperations::class.java)
-            val isWindows = System.getProperty("os.name").lowercase().contains("windows")
-            val gradleCommand = if (isWindows) "./gradlew.bat" else "./gradlew"
-
+            val service = execService.get()
             dirs.forEach { dir ->
-                val commands = commandFor(dir)
-                println("Running commands [${commands.joinToString()}] for $dir")
-                execOps.exec {
-                    workingDir = file(dir)
-                    commandLine(listOf(gradleCommand) + commands)
-                }
+                val args = commandFor(dir)
+                println("Running $args in $dir")
+                service.runCommand(dir, args)
             }
         }
     }
 }
 
-// --- Task registrations ---
+// Task registrations
 registerMultiProjectTask(
     name = "allDocker",
     group = "dockerBuild",
@@ -281,5 +292,6 @@ registerMultiProjectTask(
     dirs = allProjects,
     commandFor = { listOf("clean", "build", "publishToMavenLocal", "-x", "test") }
 )
+
 
 ```
