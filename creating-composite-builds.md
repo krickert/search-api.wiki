@@ -202,3 +202,72 @@ This command clones the root repository and automatically fetches all submodules
   When opening the project in IntelliJ IDEA, select the root project. IntelliJ will detect the Gradle composite build (thanks to the `settings.gradle.kts` file) and import the subprojects accordingly.
 
 This setup allows you to give new developers a single command that retrieves the entire project tree, while maintaining the independence of each repository and allowing you to leverage Gradle’s composite builds with dependency substitution.
+
+
+### 6. Creating a multi-project build
+
+```kotlin
+import org.gradle.api.tasks.Exec
+import org.gradle.process.ExecOperations
+import org.gradle.kotlin.dsl.getByType
+
+val subprojectDirs = listOf(
+    "./projects/project1",
+    "./projects/project2",
+    "./projects/project3",
+    "./projects/project4",
+)
+
+val dockerSubprojectDirs = listOf(
+    "./projects/project3",
+    "./projects/project4",
+)
+
+val isWindows = System.getProperty("os.name").lowercase().contains("windows")
+val gradleCommand = if (isWindows) "./gradlew.bat" else "./gradlew"
+
+fun runGradleCommand(execOps: ExecOperations, dir: String, vararg commands: String) {
+    println("Running commands [${commands.joinToString()}] for $dir")
+    execOps.exec {
+        workingDir = file(dir)
+        commandLine(listOf(gradleCommand) + commands)
+    }
+}
+
+tasks.register("allDocker") {
+    group = "dockerBuild"
+    description = "Create all the docker images"
+
+    doLast {
+        val execOps = project.extensions.getByType<ExecOperations>()
+        dockerSubprojectDirs.forEach { dir ->
+            runGradleCommand(execOps, dir, "clean", "publishToMavenLocal", "-x", "test")
+        }
+    }
+}
+
+tasks.register("cleanAndTestAll") {
+    group = "verification"
+    description = "Clean and run tests for all projects"
+
+    doLast {
+        val execOps = project.extensions.getByType<ExecOperations>()
+        subprojectDirs.forEach { dir ->
+            runGradleCommand(execOps, dir, "clean", "test")
+        }
+    }
+}
+
+tasks.register("buildAndPublishAll") {
+    group = "build"
+    description = "Build all projects without tests and publish to Maven local"
+
+    doLast {
+        val execOps = project.extensions.getByType<ExecOperations>()
+        subprojectDirs.forEach { dir ->
+            runGradleCommand(execOps, dir, "clean", "build", "publishToMavenLocal", "-x", "test")
+        }
+    }
+}
+```
+
