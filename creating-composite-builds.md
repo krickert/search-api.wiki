@@ -206,30 +206,12 @@ This setup allows you to give new developers a single command that retrieves the
 
 ### 6. Creating a multi-project build
 ```kotlin
-import org.gradle.api.DefaultTask
-import org.gradle.api.tasks.TaskAction
-import org.gradle.process.ExecOperations
-import org.gradle.kotlin.dsl.getByType
-import javax.inject.Inject
-
-val subprojectDirs = listOf(
-    "./projects/project1",
-    "./projects/project2",
-    "./projects/project3",
-    "./projects/project4",
-)
-
-val dockerSubprojectDirs = listOf(
-    "./projects/project3",
-    "./projects/project4",
-)
-
 val isWindows = System.getProperty("os.name").lowercase().contains("windows")
 val gradleCommand = if (isWindows) "./gradlew.bat" else "./gradlew"
 
-fun runGradleCommand(execOps: ExecOperations, dir: String, vararg commands: String) {
+fun runGradleCommand(project: Project, dir: String, vararg commands: String) {
     println("Running commands [${commands.joinToString()}] for $dir")
-    execOps.exec {
+    project.exec {
         workingDir = File(dir)
         commandLine(listOf(gradleCommand) + commands)
     }
@@ -247,9 +229,8 @@ fun registerMultiProjectTask(
         this.description = description
 
         doLast {
-            val execOps = project.extensions.getByType<ExecOperations>()
             dirs.forEach { dir ->
-                runGradleCommand(execOps, dir, *commandFor(dir).toTypedArray())
+                runGradleCommand(project, dir, *commandFor(dir).toTypedArray())
             }
         }
     }
