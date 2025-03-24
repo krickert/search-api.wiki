@@ -206,57 +206,94 @@ This setup allows you to give new developers a single command that retrieves the
 
 ### 6. Creating a multi-project build
 ```kotlin
-val isWindows = System.getProperty("os.name").lowercase().contains("windows")
-val gradleCommand = if (isWindows) "./gradlew.bat" else "./gradlew"
+import org.gradle.api.DefaultTask
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.TaskAction
+import org.gradle.process.ExecOperations
+import javax.inject.Inject
 
-fun runGradleCommand(project: Project, dir: String, vararg commands: String) {
-    println("Running commands [${commands.joinToString()}] for $dir")
-    project.exec {
-        workingDir = File(dir)
-        commandLine(listOf(gradleCommand) + commands)
-    }
-}
+val allProjects = listOf(
+    "./projects/project1",
+    "./projects/project2",
+    "./projects/project3",
+    "./projects/project4",
+)
 
-fun registerMultiProjectTask(
-    name: String,
-    group: String,
-    description: String,
-    dirs: List<String>,
-    commandFor: (String) -> List<String>
-) {
-    tasks.register(name) {
-        this.group = group
-        this.description = description
+val dockerProjects = listOf(
+    "./projects/project3",
+    "./projects/project4",
+)
 
-        doLast {
-            dirs.forEach { dir ->
-                runGradleCommand(project, dir, *commandFor(dir).toTypedArray())
+abstract class MultiProjectTask @Inject constructor(
+    private val execOps: ExecOperations
+) : DefaultTask() {
+
+    @get:Input
+    abstract val subprojectDirs: List<String>
+
+    @get:Internal
+    abstract val commandFor: (String) -> List<String>
+
+    @TaskAction
+    fun executeAll() {
+        val isWindows = System.getProperty("os.name").lowercase().contains("windows")
+        val gradleCommand = if (isWindows) "./gradlew.bat" else "./gradlew"
+
+        subprojectDirs.forEach { dir ->
+            val commands = commandFor(dir)
+            println("Running commands [${commands.joinToString()}] for $dir")
+            execOps.exec {
+                workingDir = file(dir)
+                commandLine(listOf(gradleCommand) + commands)
             }
         }
     }
 }
 
-registerMultiProjectTask(
-    name = "allDocker",
-    group = "dockerBuild",
-    description = "Create all the docker images",
-    dirs = dockerSubprojectDirs,
-    commandFor = { listOf("clean", "publishToMavenLocal", "-x", "test") }
-)
+abstract class DockerBuildTask @Inject constructor(execOps: ExecOperations) : MultiProjectTask(execOps) {
+    @get:Input
+    override val subprojectDirs = dockerProjects
 
-registerMultiProjectTask(
-    name = "cleanAndTestAll",
-    group = "verification",
-    description = "Clean and run tests for all projects",
-    dirs = subprojectDirs,
-    commandFor = { listOf("clean", "test") }
-)
+    @get:Internal
+    override val commandFor: (String) -> List<String> = {
+        listOf("clean", "publishToMavenLocal", "-x", "test")
+    }
+}
 
-registerMultiProjectTask(
-    name = "buildAndPublishAll",
-    group = "build",
-    description = "Build all projects without tests and publish to Maven local",
-    dirs = subprojectDirs,
-    commandFor = { listOf("clean", "build", "publishToMavenLocal", "-x", "test") }
-)
+tasks.register("allDocker", DockerBuildTask::class.java) {
+    group = "dockerBuild"
+    description = "Create all the docker images"
+}
+
+abstract class CleanAndTestAllTask @Inject constructor(execOps: ExecOperations) : MultiProjectTask(execOps) {
+    @get:Input
+    override val subprojectDirs = allProjects
+
+    @get:Internal
+    override val commandFor: (String) -> List<String> = {
+        listOf("clean", "test")
+    }
+}
+
+tasks.register("cleanAndTestAll", CleanAndTestAllTask::class.java) {
+    group = "verification"
+    description = "Clean and run tests for all projects"
+}
+
+abstract class BuildAndPublishAllTask @Inject constructor(execOps: ExecOperations) : MultiProjectTask(execOps) {
+    @get:Input
+    override val subprojectDirs = allProjects
+
+    @get:Internal
+    override val commandFor: (String) -> List<String> = {
+        listOf("clean", "build", "publishToMavenLocal", "-x", "test")
+    }
+}
+
+tasks.register("buildAndPublishAll", BuildAndPublishAllTask::class.java) {
+    group = "build"
+    description = "Build all projects without tests and publish to Maven local"
+}
+
 ```
