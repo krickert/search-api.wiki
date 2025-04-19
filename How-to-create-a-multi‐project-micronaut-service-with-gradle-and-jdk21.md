@@ -1,6 +1,58 @@
 # Taming Dependencies: A Step-by-Step Guide to Building a Custom Micronaut BOM with Gradle Kotlin DSL
 
-Managing dependencies and ensuring build consistency across multiple projects can be a significant challenge. This tutorial provides a step-by-step guide to establishing a robust multi-project build structure using **Gradle with the Kotlin DSL** (even if your projects use **Java**), targeting **JDK 21**. We'll create a central Bill of Materials (BOM), leverage version catalogs, configure various project types (Micronaut, Protobuf, utility libraries), and discuss strategies for optimizing CI/CD.
+Managing dependencies and ensuring build consistency across multiple projects can be a significant challenge, especially as systems grow in complexity. This tutorial provides a step-by-step guide to establishing a robust multi-project build structure using **Gradle with the Kotlin DSL** (even if your projects use **Java**), targeting **JDK 21**.
+
+**What We're Building:**
+
+Imagine a system designed for processing data pipelines. This system consists of several parts:
+
+* **Shared Libraries:** A core library containing the main pipeline logic (`pipeline-service-core`), data models defined using Protocol Buffers (`protobuf-models`), and common helper functions (`util`).
+* **Testing Utilities:** A dedicated library (`pipeline-service-test-utils`) to assist in testing the pipeline components.
+* **Microservices:** Specific implementations of pipelines as runnable Micronaut applications (e.g., `pipeline-instance-A`).
+
+**The Goal:**
+
+Our goal is to manage this system effectively within a single repository (monorepo) using Gradle. We'll focus on:
+
+1.  **Centralized Dependency Management:** Creating a custom Bill of Materials (BOM) and using Gradle's version catalog (`libs.versions.toml`) to ensure all modules use consistent library versions.
+2.  **Consistent Build Environment:** Using Gradle Kotlin DSL and configuring for JDK 21.
+3.  **Modular Structure:** Defining clear dependencies between the different project modules.
+4.  **Efficient CI/CD:** Discussing strategies to build and deploy only the parts of the system that have changed.
+
+**Project Dependency Overview:**
+
+The following diagrams illustrate the relationships between the different project modules we'll be configuring.
+
+*High-Level Module Dependencies:*
+
+```mermaid
+graph TD;
+    A[pipeline-instance-A] --> B(pipeline-service-core);
+    C[pipeline-service-test-utils] --> B;
+    B --> D(protobuf-models);
+    B --> E(util);
+```
+
+*Dependency on the Custom BOM:*
+
+```mermaid
+graph TD;
+    subgraph "Project Modules"
+        A[pipeline-instance-A]
+        B(pipeline-service-core)
+        C[pipeline-service-test-utils]
+        D(protobuf-models)
+        E(util)
+    end
+    F(Custom BOM);
+    A --> F;
+    B --> F;
+    C --> F;
+    D --> F;
+    E --> F;
+```
+
+This tutorial will guide you through setting up this structure step-by-step, providing CLI commands and code examples along the way.
 
 **Prerequisites:**
 
@@ -288,7 +340,7 @@ Now, configure each subproject to use the BOM.
 
 ### 6a. Protobuf Models (`protobuf-models`)
 
-1.  **Create `.proto` files:** Add your `.proto` definition files in `protobuf-models/src/main/proto/`.
+1.  **Create `.proto` files:** Add your `.proto` definition files in `protobuf-models/src/main/proto/`. For example, `pipeline_model.proto`.
 2.  **Create `protobuf-models/build.gradle.kts`:**
 
     ```kotlin
@@ -504,7 +556,19 @@ Now, configure each subproject to use the BOM.
 
 ### 6e. Micronaut Application (`pipeline-instance-A`)
 
-1.  **Add Java code:** Place the Micronaut application code (controllers, services, `Application.java`) in `pipeline-instance-A/src/main/java/`.
+1.  **Add Java code:** Place the Micronaut application code (controllers, services, `Application.java`) in `pipeline-instance-A/src/main/java/`. Create a simple `Application.java` like:
+    ```java
+    // pipeline-instance-A/src/main/java/com/yourcompany/pipeline/instanceA/Application.java
+    package com.yourcompany.pipeline.instanceA;
+
+    import io.micronaut.runtime.Micronaut;
+
+    public class Application {
+        public static void main(String[] args) {
+            Micronaut.run(Application.class, args);
+        }
+    }
+    ```
 2.  **Create `pipeline-instance-A/build.gradle.kts`:**
 
     ```kotlin
@@ -580,6 +644,8 @@ Now, configure each subproject to use the BOM.
     ```bash
     ./gradlew :pipeline-instance-A:run
     ```
+    *(You should see Micronaut startup logs. Press `Ctrl+C` to stop.)*
+
 5.  **Build Docker Image (Optional - CLI):** (Requires Docker running)
     ```bash
     ./gradlew :pipeline-instance-A:dockerBuild
@@ -616,7 +682,7 @@ Here are commands run from the root directory (`your-monorepo`) that affect the 
 
 ## Step 8: Conditional CI/CD (Conceptual)
 
-As discussed in Part 4, the goal for CI/CD is to build/test/deploy only what changed. This typically involves:
+As discussed previously, the goal for CI/CD is to build/test/deploy only what changed. This typically involves:
 
 1.  **Detecting Changes:** Using `git diff`, Nx, or a Gradle plugin.
 2.  **Identifying Affected Projects:** Including downstream dependents.
@@ -625,11 +691,11 @@ As discussed in Part 4, the goal for CI/CD is to build/test/deploy only what cha
     * Using built-in tasks: `./gradlew :pipeline-service-core:buildDependents` (builds core and instance-A)
     * Using tools: `nx affected -t build`
 
-Refer back to Part 4 for the strategies and conceptual workflow examples. Implementing this requires additional scripting or tooling setup in your CI environment (e.g., GitHub Actions, GitLab CI).
+Implementing this requires additional scripting or tooling setup in your CI environment (e.g., GitHub Actions, GitLab CI).
 
 ## Step 9: Versioning and Releasing (Conceptual)
 
-As covered in Part 5, choose a versioning strategy (Unified or Independent). Use a release plugin for automation.
+Choose a versioning strategy (Unified or Independent). Use a release plugin for automation.
 
 * **If using `gradle-release` (Unified Versioning Example - CLI):**
     ```bash
@@ -642,7 +708,5 @@ As covered in Part 5, choose a versioning strategy (Unified or Independent). Use
 * **Independent Versioning:** Requires more sophisticated tooling or scripting integrated with your change detection mechanism to version and release only affected modules.
 
 ## Conclusion: Building for the Future
-
-*(Conclusion remains the same)*
 
 This step-by-step guide provides a practical path to setting up a well-structured, maintainable multi-project build using Gradle Kotlin DSL, a custom BOM, and modern dependency management techniques. Remember to adapt the specific configurations and commands to your exact project needs.
